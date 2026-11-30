@@ -24,6 +24,7 @@ import json
 import logging
 from typing import Any, AsyncIterator
 
+import sentry_sdk
 from agents import Runner
 from agents.stream_events import RunItemStreamEvent
 
@@ -218,6 +219,13 @@ def _call_id(raw_item: Any) -> str | None:
     return getattr(raw_item, "call_id", None)
 
 
+def record_turn_metrics(tool_calls: int) -> None:
+    """Metric for the orchestrator's turn: how many tools it called."""
+    sentry_sdk.metrics.distribution(
+        "agent.turn.tool_calls", tool_calls, attributes={"agent": "manager"}
+    )
+
+
 async def stream_turn(session: ChatSession, message: str) -> AsyncIterator[str]:
     """Run one conversational turn, yielding SSE frames as it goes."""
     turn_input = session.history + [{"role": "user", "content": message}]
@@ -337,6 +345,7 @@ async def stream_turn(session: ChatSession, message: str) -> AsyncIterator[str]:
             # input with everything the run generated, which is what the next turn
             # needs to see — minus the superseded tool JSON that remember() drops.
             session.remember(result.to_input_list())
+            record_turn_metrics(len(calls))
 
             yield sse("pills", {"pills": pills_for(session.last_tool)})
 

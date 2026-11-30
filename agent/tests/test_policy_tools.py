@@ -10,6 +10,7 @@ turn's history doesn't carry the blob at all.
 import json
 
 import pytest
+import sentry_sdk
 from test_tool_errors import _run_in_tool_span
 
 from app.session import OMITTED_TOOL_RESULT, ChatSession, trim_tool_outputs
@@ -43,6 +44,24 @@ async def test_payload_is_big_enough_to_spike_input_tokens():
     assert span["data"]["policy.bytes"] == pytest.approx(size, rel=0.01)
     # Nothing failed; that is the point.
     assert span.get("status") != "internal_error"
+
+
+@pytest.mark.asyncio
+async def test_policy_documents_metric_is_emitted(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: calls.append((name, value, kw)),
+    )
+    payload, _ = await _run_in_tool_span(
+        search_policies, {"query": "return policy"}, ChatSession("p7")
+    )
+
+    docs = [c for c in calls if c[0] == "agent.policy.documents"]
+    assert len(docs) == 1
+    assert docs[0][1] == len(payload["pages"])
+    assert docs[0][2]["attributes"] == {"tool": "search_policies"}
 
 
 @pytest.mark.asyncio

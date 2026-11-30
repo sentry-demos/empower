@@ -16,7 +16,21 @@ from app.api.chat_stream import (
     TOOL_AGENTS,
     WIDGET_TYPES,
     agent_ref,
+    record_turn_metrics,
 )
+
+
+def test_turn_tool_calls_metric(monkeypatch):
+    import sentry_sdk
+
+    calls = []
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: calls.append((name, value, kw)),
+    )
+    record_turn_metrics(3)
+    assert calls == [("agent.turn.tool_calls", 3, {"attributes": {"agent": "manager"}})]
 
 
 def test_every_announced_tool_names_an_agent():
