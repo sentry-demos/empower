@@ -3,6 +3,8 @@ intentionally broken; a fix for that path should add its own regression test her
 """
 import json
 
+import pytest
+
 from .conftest import make_order
 
 
@@ -17,4 +19,27 @@ def test_checkout_without_inventory_validation_succeeds(client, inventory):
 
     assert response.status_code == 200
     assert json.loads(response.data) == {"status": "success"}
+    assert inventory.decrements == []
+
+
+def test_checkout_with_inventory_validation_succeeds(client, inventory):
+    # Regression: `quantities` was read before it was assigned (UnboundLocalError),
+    # so every validated checkout failed.
+    inventory.stock.update({3: 10})
+
+    response = post_checkout(client, make_order({3: 2}))
+
+    assert response.status_code == 200
+    assert json.loads(response.data) == {"status": "success"}
+    assert inventory.decrements == [(3, 2)]
+
+
+def test_checkout_with_empty_cart_is_rejected(client, inventory):
+    order = make_order({3: 1})
+    order["cart"]["quantities"] = {}
+
+    with pytest.raises(Exception, match="Error validating enough inventory") as exc_info:
+        post_checkout(client, order)
+
+    assert "cart is empty" in str(exc_info.value.__cause__)
     assert inventory.decrements == []
