@@ -500,6 +500,7 @@ def se_prefix(request):
 
 @contextlib.contextmanager
 def _sauce_browser(request, se):
+    yielded = False
     try:
         test_name = request.node.name
 
@@ -543,6 +544,7 @@ def _sauce_browser(request, se):
         else:
             raise WebDriverException("Never created!")
 
+        yielded = True
         try:
             yield browser
         finally:
@@ -564,6 +566,11 @@ def _sauce_browser(request, se):
 
     except Exception as err:
         sentry_sdk.capture_exception(err)
+        if not yielded:
+            # Re-raise errors from before the yield (e.g. Sauce Labs session not created).
+            # Without this, contextlib raises "RuntimeError: generator didn't yield" and
+            # the real error is lost. canary_verdict.py needs the real error.
+            raise
 
 
 @contextlib.contextmanager
@@ -586,7 +593,10 @@ def _local_browser(request, se):
         yield driver
 
 
-@pytest.fixture(params=CONFIG.browsers, ids=[b.param_display for b in CONFIG.browsers])
+# Canary uses only 1 browser, to need as few Sauce Labs sessions as possible.
+DESKTOP_WEB_BROWSERS = CONFIG.browsers[:1] if os.getenv("IS_CANARY") else CONFIG.browsers
+
+@pytest.fixture(params=DESKTOP_WEB_BROWSERS, ids=[b.param_display for b in DESKTOP_WEB_BROWSERS])
 def desktop_web_driver(request, se_prefix):
     # Store the current browser configuration globally so current_browser can access it
     import builtins
@@ -848,6 +858,6 @@ if CONFIG.mode == 'direct':
         project = CONFIG.dsn.split('/')[-1]
         print()
         print(f'GENERATED errors: https://demo.sentry.io/issues/?query=se%3A{se_base_tag()}%2A+%21project%3Aempower-tda&start={start}&end={end}')
-        print(f'OWN errors:       https://demo.sentry.io/discover/results/?end={end}&field=title&field=se&field=sauceLabsUrl&field=cexp&field=timestamp&project={project}&query=se%3A{se_base_tag()}%2A&queryDataset=error-events&sort=-timestamp&start={start}&yAxis=count%28%29A')
+        print(f'OWN errors:       https://team-se.sentry.io/discover/results/?end={end}&field=title&field=se&field=sauceLabsUrl&field=cexp&field=timestamp&project={project}&query=se%3A{se_base_tag()}%2A&queryDataset=error-events&sort=-timestamp&start={start}&yAxis=count%28%29A')
 
     atexit.register(final_report)

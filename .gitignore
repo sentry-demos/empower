@@ -90,6 +90,8 @@ ruby/public/assets
 ruby/config/master.key
 
 _tda/env
+_tda/.sauce_credentials
+_tda/canary.*
 
 next/.env.sentry-build-plugin
 
