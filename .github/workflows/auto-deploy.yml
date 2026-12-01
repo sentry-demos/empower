@@ -16,6 +16,11 @@ on:
         required: false
         default: ''
         type: string
+      skip_tda_canary:
+        description: 'Start the TDA without the canary check (use when Sauce Labs is at its concurrent session limit)'
+        required: false
+        default: false
+        type: boolean
 
 # Only run 1 workflow at a time. If new one starts abort any that are already running.
 concurrency:
@@ -106,6 +111,7 @@ jobs:
       - name: Deploy to production
         env:
           INPUT_PROJECT: ${{ github.event.inputs.project }}
+          TDA_SKIP_CANARY: ${{ github.event.inputs.skip_tda_canary }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             # For manual triggers
