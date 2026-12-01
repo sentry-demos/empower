@@ -700,7 +700,7 @@ def android_emu_driver(request, se_prefix):
 @pytest.fixture
 def ios_react_native_sim_driver(request, se_prefix):
 
-    se = f'{se_prefix}-sauce-ios15.5'
+    se = f'{se_prefix}-sauce-ios16.4'
     sentry_sdk.set_tag('se', se)
     try:
         release_version = ReleaseVersion.latest_react_native_github_release()
