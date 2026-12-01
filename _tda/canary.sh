@@ -5,6 +5,12 @@
 # seconds. Otherwise, return 1.
 
 job="$1"
+
+if [ "$SKIP_CANARY" == "1" ]; then
+  echo "SKIP_CANARY=1, skipping canary for $job."
+  exit 0
+fi
+
 CANARY_TIMEOUT=15
 
 job_display=$(echo $job | sed 's/\//_/g') # replace / with _

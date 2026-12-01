@@ -116,7 +116,12 @@ echo Killing any currently running TDA processes...
 ssh_cmd $HOST 'cd '$DIR' && ./stop.sh'
 
 echo "Starting TDA..."
-ssh_cmd $HOST 'cd '$DIR' && ./run.sh'
+if [ "$TDA_SKIP_CANARY" == "true" ]; then
+  echo "TDA_SKIP_CANARY=true, canaries will be skipped."
+  ssh_cmd $HOST 'cd '$DIR' && SKIP_CANARY=1 ./run.sh'
+else
+  ssh_cmd $HOST 'cd '$DIR' && ./run.sh'
+fi
 if [ $? != 0 ]; then
   echo "[ERROR] failed to start TDA"
   exit 1
