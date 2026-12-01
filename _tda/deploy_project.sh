@@ -56,7 +56,7 @@ fi
 echo "Copying code to $NEW ..."
 # './' and not '*' so that dotfiles (.sauce_credentials) are copied too.
 export RSYNC_RSH='ssh -i ~/.ssh/google_compute_engine -o "ProxyCommand gcloud compute start-iap-tunnel '$HOST' %p --listen-on-stdin --verbosity=warning" -o "StrictHostKeyChecking=accept-new"'
-rsync -rz --delete --force --exclude env/ --exclude __pycache__ --exclude .pytest_cache --exclude 'canary.*' --exclude '.*.tmp' ./ $HOST:$NEW/
+rsync -rz --delete --force --exclude env/ --exclude __pycache__ --exclude .pytest_cache --exclude 'canary.*.stdout' --exclude 'canary.*.stderr' --exclude 'canary.*.xml' --exclude '.*.tmp' ./ $HOST:$NEW/
 if [ $? != 0 ]; then
   echo "[ERROR] Failed to rsync code to $NEW."
   exit 1
@@ -97,7 +97,7 @@ fi
 echo "Temporary file permissions set up."
 
 # setting permissions with rscync doesn't work, leaves 775 instead of 777 (umask?)
-ssh_cmd $HOST 'find '$NEW' ! -path "*/__pycache__/*" ! -path "*/env/*" ! -path "*/canary.*" -exec sudo chmod 777 {} \;'
+ssh_cmd $HOST 'find '$NEW' ! -path "*/__pycache__/*" ! -path "*/env/*" ! -path "*/canary.*.std*" ! -path "*/canary.*.xml" -exec sudo chmod 777 {} \;'
 
 echo "Installing requirements in $NEW ..."
 # Host must have python3.12 and virtualenv installed

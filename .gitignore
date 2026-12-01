@@ -91,7 +91,9 @@ ruby/config/master.key
 
 _tda/env
 _tda/.sauce_credentials
-_tda/canary.*
+_tda/canary.*.stdout
+_tda/canary.*.stderr
+_tda/canary.*.xml
 
 next/.env.sentry-build-plugin
 
