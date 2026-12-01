@@ -39,25 +39,32 @@ fi
 
 trap - EXIT
 
-echo "Copying code to remote directory..."
-# for whatever reason can't delete or chmod __pycache__ directories
-export RSYNC_RSH='ssh -i ~/.ssh/google_compute_engine -o "ProxyCommand gcloud compute start-iap-tunnel '$HOST' %p --listen-on-stdin --verbosity=warning" -o "StrictHostKeyChecking=accept-new"'
-rsync -rz --delete --force-delete --exclude env/ --exclude __pycache__ --exclude .pytest_cache * $HOST:$DIR/
-ret="$?"
+# Layout on the host:
+#   $DIR       live release. The TDA runs from here.
+#   $DIR.new   new release. It is built and checked by the canaries before it replaces $DIR.
+#   $DIR.prev  previous release, kept for rollback.
+# The running TDA is not stopped until the canaries of the new release pass.
+NEW=$DIR.new
 
-if [ $ret == 1 ]; then # some versions of rsync don't recognize --force-delete option
-  echo "Re-attempting with --delete instead of --force-delete..."
-  rsync -rz --delete --force --exclude env/ --exclude __pycache__ --exclude .pytest_cache * .env $TDA_HOST:$TDA_DIR/
-  ret="$?"
+echo "Preparing $NEW ..."
+ssh_cmd $HOST "sudo rm -rf $NEW && sudo mkdir -p $NEW && sudo chmod 777 $NEW"
+if [ $? != 0 ]; then
+  echo "[ERROR] Failed to prepare $NEW on the host."
+  exit 1
 fi
-if [ $ret != 0 ]; then
-  echo "[ERROR] Failed to rsync code to remote directory."
+
+echo "Copying code to $NEW ..."
+# './' and not '*' so that dotfiles (.sauce_credentials) are copied too.
+export RSYNC_RSH='ssh -i ~/.ssh/google_compute_engine -o "ProxyCommand gcloud compute start-iap-tunnel '$HOST' %p --listen-on-stdin --verbosity=warning" -o "StrictHostKeyChecking=accept-new"'
+rsync -rz --delete --force --exclude env/ --exclude __pycache__ --exclude .pytest_cache --exclude 'canary.*.stdout' --exclude 'canary.*.stderr' --exclude 'canary.*.xml' --exclude '.*.tmp' ./ $HOST:$NEW/
+if [ $? != 0 ]; then
+  echo "[ERROR] Failed to rsync code to $NEW."
   exit 1
 fi
 echo "Code copied."
 
 echo "Copying logrotate configuration..."
-ssh_cmd $HOST 'sudo cp '$DIR'/logrotate.d/tda /etc/logrotate.d/tda && sudo sed -i "s/create 0640 replace_with_user replace_with_user/create 0640 $USER $USER/" /etc/logrotate.d/tda && sudo sed -i "s/su replace_with_user replace_with_user/su $USER $USER/" /etc/logrotate.d/tda'
+ssh_cmd $HOST 'sudo cp '$NEW'/logrotate.d/tda /etc/logrotate.d/tda && sudo sed -i "s/create 0640 replace_with_user replace_with_user/create 0640 $USER $USER/" /etc/logrotate.d/tda && sudo sed -i "s/su replace_with_user replace_with_user/su $USER $USER/" /etc/logrotate.d/tda'
 if [ $? != 0 ]; then
   echo "[ERROR] Failed to copy logrotate configuration to remote host."
   exit 1
@@ -90,41 +97,37 @@ fi
 echo "Temporary file permissions set up."
 
 # setting permissions with rscync doesn't work, leaves 775 instead of 777 (umask?)
-ssh_cmd $HOST 'find '$DIR' ! -path "*/__pycache__/*" ! -path "*/empower-tda/env/*" ! -path "*/canary.*" -exec sudo chmod 777 {} \;'
+ssh_cmd $HOST 'find '$NEW' ! -path "*/__pycache__/*" ! -path "*/env/*" ! -path "*/canary.*.std*" ! -path "*/canary.*.xml" -exec sudo chmod 777 {} \;'
 
-echo "Cleaning up old virtual environment..."
-ssh_cmd $HOST 'sudo rm -rf '$DIR'/env'
-if [ $? != 0 ]; then
-  echo "[ERROR] Failed to clean up old virtual environment."
-  exit 1
-fi
-echo "Old virtual environment cleaned up."
-
-echo "Installing requirements..."
+echo "Installing requirements in $NEW ..."
 # Host must have python3.12 and virtualenv installed
-ssh_cmd $HOST 'cd '$DIR' && ./build.sh'
+ssh_cmd $HOST 'cd '$NEW' && ./build.sh'
 if [ $? != 0 ]; then
-  echo "[ERROR] failed to install requirements on destination host"
+  echo "[ERROR] Failed to install requirements. The running TDA was not changed."
   exit 1
 fi
 
-set -e
-# TODO: before killing anything first run canaries, that way we don't end up with
-#       a situation where nothing is running
-# Side effect would be that then ./stop.sh would stop canaries as well - we don't want that
-echo Killing any currently running TDA processes...
-ssh_cmd $HOST 'cd '$DIR' && ./stop.sh'
+if [ "$TDA_SKIP_CANARY" == "true" ]; then
+  echo "TDA_SKIP_CANARY=true, skipping canaries."
+else
+  echo "Running canaries in $NEW (the running TDA is not changed)..."
+  ssh_cmd $HOST 'cd '$NEW' && ./entrypoint.sh --canary-only'
+  if [ $? != 0 ]; then
+    echo "[ERROR] Canary failed. The running TDA was not changed. The new release is in $NEW on the host."
+    exit 1
+  fi
+fi
 
-echo "Starting TDA..."
-ssh_cmd $HOST 'cd '$DIR' && ./run.sh'
+echo "Replacing the running TDA with the new release..."
+ssh_cmd $HOST 'cd '$NEW' && ./promote.sh '$DIR
 if [ $? != 0 ]; then
-  echo "[ERROR] failed to start TDA"
+  echo "[ERROR] Failed to start the new release. See the output of promote.sh above."
   exit 1
 fi
 
 echo "________________________________________________________"
 echo "[OK] TDA started!"
 echo "Please verify manually:"
-echo " . Own errors: https://demo.sentry.io/discover/results/?end={end}&field=title&field=se&field=sauceLabsUrl&field=cexp&field=timestamp&project={project}&query=se:prod-tda-direct-*%2A&queryDataset=error-events&sort=-timestamp&start={start}&yAxis=count%28%29"
+echo " . Own errors: https://team-se.sentry.io/explore/discover/homepage/?dataset=errors&queryDataset=error-events&project=5390094&query=se%3Aprod-tda-%2A&field=title&field=se&field=count%28%29&statsPeriod=1h&mode=aggregate"
 echo " . Generated events: https://demo.sentry.io/discover/homepage/?display=top5&field=project&field=count%28%29&field=se&interval=10s&name=All+Events&project=-1&query=&sort=-count&statsPeriod=1h&yAxis=count%28%29"
-echo " . Troubleshooting: canary.*.stderr and canary.*.stdout on the host."
+echo " . Troubleshooting: canary.*.stdout and canary.*.stderr in $DIR on the host, /var/log/tda.log"

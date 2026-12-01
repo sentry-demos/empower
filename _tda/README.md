@@ -13,7 +13,7 @@ Runs automted tests against Sentry demos on GCP, in order to generate errors and
 
 Run just 1 test locally:
 ```
-./deploy _tda --env=local -- ./run_local.sh desktop_web/test_ai_agent.py
+./deploy _tda --env=local -- ./run_local.sh desktop_web/test_agent_cexp.py
 ```
 
 Run entire suite locally:
@@ -21,12 +21,34 @@ Run entire suite locally:
 ./deploy _tda --env=local
 ```
 
+Run only the native iOS tests on Sauce Labs. They target the `ios-demo-update` app (sentry-demos/ios#161).
+To test a build that is not released yet, upload its simulator `.zip` (a zipped `EmpowerPlant.app` built
+for `iphonesimulator`) to Sauce App Storage and point `IOS_APP_URL` at it. Without `IOS_APP_URL` the tests
+install `EmpowerPlant_release.zip` from the newest `sentry-demos/ios` GitHub release, same as production.
+`local.env` needs `TDA_SAUCELABS_USERNAME` and `TDA_SAUCELABS_ACCESS_KEY` (e.g. `=${__GCP_SECRET__}`).
+```
+IOS_APP_URL=storage:filename=EmpowerPlant_release.zip ./deploy _tda --env=local -- ./run_local.sh mobile_native/ios
+```
+Local runs are tagged with your system user name instead of `prod` in the `se` tag
+(e.g. `<user>-tda-direct--mobile_native/ios/test_checkout_ios.py-sauce-ios15.5`), so filter
+empower-tda by `se:<user>-tda*` to find your results.
+
 # How to deploy to production
 
 This will take care of everything
 ```
 ./deploy _tda --env=production
 ```
+
+What `deploy_project.sh` does on the host (`$TDA_DIR`):
+1. Copies the code to `$TDA_DIR.new` and installs the requirements there. The running TDA is not changed.
+2. Runs the canaries from `$TDA_DIR.new` (`./entrypoint.sh --canary-only`). Each job runs 1 test on 1 Sauce Labs
+   session (see `IS_CANARY` in `jobs/*.sh`). If a canary fails, the deploy stops and the running TDA is not changed.
+   If Sauce Labs has no free sessions, the canaries retry for up to 1 hour and then pass (see `canary_verdict.py`).
+3. `promote.sh` stops the running TDA, moves `$TDA_DIR` to `$TDA_DIR.prev` and `$TDA_DIR.new` to `$TDA_DIR`,
+   and starts it. If the new release does not start, it moves `$TDA_DIR.prev` back and starts it again.
+
+To deploy without canaries, run the `auto-deploy.yml` workflow manually with `project=_tda` and `skip_tda_canary` checked.
 
 # Troubleshooting
 

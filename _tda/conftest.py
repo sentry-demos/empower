@@ -1,6 +1,7 @@
 import pytest
 import contextlib
 import os
+import time
 import release_version_manager as ReleaseVersion
 import random as real_random
 import subprocess
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from selenium import webdriver
 from appium import webdriver as appiumdriver
+from appium.webdriver.common.appiumby import AppiumBy
 from appium.options.android import UiAutomator2Options
 from appium.options.ios import XCUITestOptions
 from selenium.common.exceptions import WebDriverException
@@ -105,12 +107,30 @@ RUN_ID = os.getenv("RUN_ID")
 # to same batch size sequence, but no one would notice. Saucelabs introduces some randomness anyway.
 REPEATABLE_RANDOM = False
 
-# BATCH_SIZE can be either <NUMBER> or random_<NUMBER>
-# The later means each time a test is run the inner steps will be repeated a random
-# number of times between 0 and <NUMBER> - 1
-# e.g. BATCH_SIZE=5, or BATCH_SIZE=random_100
+# BATCH_SIZE can be:
+#   <NUMBER>          fixed
+#   random_<N>        uniform in {0 .. N-1}
+#   random_<LO>_<HI>  uniform in {LO .. HI} inclusive
+#   normal_<LO>_<HI>  normal centered on (LO+HI)/2, 90% of draws in [LO, HI],
+#                     then rounded and clipped to [LO-4, HI+4]
+#                     e.g. normal_7_13 → mean 10, 90% in 7–13, clipped to [3, 17]
 # IS_CANARY always overrides BATCH_SIZE
+# This is the mean before seasonality: cexp checkout then scales by weekday+hour;
+# other batched desktop_web tests scale by the opposite hour (hour+12).
 BATCH_SIZE = os.getenv("IS_CANARY") and "1" or (os.getenv("BATCH_SIZE") or "1")
+
+# Share of weekly checkout volume by weekday (Mon–Sun). Applied as a multiplier of
+# BATCH_SIZE * 7 so env-configured batch settings still work and the daily average
+# follows this shape (weekly mean of BATCH_SIZE is unchanged).
+DAY_OF_WEEK_VOLUME = [0.134, 0.161, 0.176, 0.160, 0.150, 0.111, 0.108]
+
+# Share of daily volume by hour (0–23 local). From sample-data-clean-rl: accepted
+# transaction/error/span/replay per org, timezone-aligned by averaging peak/trough
+# offsets to canonical 14:00 / 04:00, then equal-weight average of orgs with a
+# usable diurnal cycle. Same *24 scaling as weekday so mean BATCH_SIZE is unchanged.
+# Cexp checkout uses this in-phase; the rest of the desktop_web suite uses hour+12
+# so it fills workers when cexp is in its trough.
+HOUR_OF_DAY_VOLUME = [0.031, 0.027, 0.024, 0.023, 0.026, 0.029, 0.032, 0.037, 0.042, 0.048, 0.052, 0.052, 0.053, 0.054, 0.053, 0.051, 0.052, 0.052, 0.051, 0.049, 0.046, 0.042, 0.039, 0.035]
 
 SLEEP_LENGTH = os.getenv("SLEEP_LENGTH") or "random_2_1"
 
@@ -184,8 +204,21 @@ def sleep_length(random):
     return random_sleep_length
 
 
-@pytest.fixture
-def batch_size(random):
+# P(|Z| < z) = 0.90 → z = Φ^{-1}(0.95). Clip pad: normal_7_13 → [3, 17].
+_NORMAL_90PCT_Z = 1.6448536269514722
+_NORMAL_CLIP_PAD = 4
+
+
+def _base_batch_size(random):
+    if BATCH_SIZE.startswith("normal_"):
+        parts = BATCH_SIZE.split('_')
+        if len(parts) != 3:
+            raise ValueError(f"Invalid BATCH_SIZE format: {BATCH_SIZE}. Expected 'normal_LO_HI'")
+        lo, hi = int(parts[1]), int(parts[2])
+        mu = (lo + hi) / 2
+        sigma = (hi - lo) / 2 / _NORMAL_90PCT_Z
+        drawn = round(random.gauss(mu, sigma))
+        return max(lo - _NORMAL_CLIP_PAD, min(hi + _NORMAL_CLIP_PAD, drawn))
     if BATCH_SIZE.startswith("random_"):
         parts = BATCH_SIZE.split('_')
         if len(parts) == 2:
@@ -199,6 +232,59 @@ def batch_size(random):
     else:
         r = random.random() # unused, to make sure we call random same number of times
         return int(BATCH_SIZE)
+
+
+def _hourly_volume_weight(offset_hours=0):
+    return HOUR_OF_DAY_VOLUME[(datetime.now().hour + offset_hours) % 24]
+
+
+def _stochastic_round(exact, random):
+    floor = int(exact)
+    return floor + (1 if random.random() < (exact - floor) else 0)
+
+
+def scale_batch_size_seasonally(base_size, random):
+    now = datetime.now()
+    exact = (
+        base_size
+        * DAY_OF_WEEK_VOLUME[now.weekday()] * len(DAY_OF_WEEK_VOLUME)
+        * _hourly_volume_weight() * len(HOUR_OF_DAY_VOLUME)
+    )
+    return _stochastic_round(exact, random)
+
+
+def scale_batch_size_phase(base_size, random, offset_hours):
+    """Hour curve shifted by offset_hours, no weekday scaling. Mean multiplier is 1.
+
+    Tests that fill in around cexp checkout need to not all pile into the same
+    trough: test_basic_checkout.py sits on the +12 phase, so others are offset
+    from it rather than competing for it.
+    """
+    exact = base_size * _hourly_volume_weight(offset_hours) * len(HOUR_OF_DAY_VOLUME)
+    return _stochastic_round(exact, random)
+
+
+def scale_batch_size_opposite_hour(base_size, random):
+    """Hour+12 vs cexp checkout, no weekday scaling. Mean of the hour multiplier is 1."""
+    return scale_batch_size_phase(base_size, random, 12)
+
+
+@pytest.fixture
+def batch_size(random):
+    return scale_batch_size_opposite_hour(_base_batch_size(random), random)
+
+
+# Cexp checkout: weekday + in-phase hour.
+@pytest.fixture
+def seasonal_batch_size(random):
+    return scale_batch_size_seasonally(_base_batch_size(random), random)
+
+
+# Basic checkout: opposite-hour scaling around 1 (old mean volume).
+# Drawn independently per test item (e.g. per browser) for finer sampling.
+@pytest.fixture
+def unit_seasonal_batch_size(random):
+    return scale_batch_size_opposite_hour(1, random)
 
 @pytest.fixture
 def backend(random):
@@ -271,7 +357,7 @@ class CExp:
     PRODUCTS_EXTREMELY_SLOW = "products_extremely_slow"
     PRODUCTS_BE_ERROR       = "products_be_error"
     ADD_TO_CART_JS_ERROR    = "add_to_cart_js_error"
-    CHECKOUT_SUCCESS        = "checkout_success" 
+    CHECKOUT_SUCCESS        = "checkout_success"
 
 
 # Simulate critical experiences (cexp) in user journey
@@ -414,6 +500,7 @@ def se_prefix(request):
 
 @contextlib.contextmanager
 def _sauce_browser(request, se):
+    yielded = False
     try:
         test_name = request.node.name
 
@@ -457,6 +544,7 @@ def _sauce_browser(request, se):
         else:
             raise WebDriverException("Never created!")
 
+        yielded = True
         try:
             yield browser
         finally:
@@ -478,6 +566,11 @@ def _sauce_browser(request, se):
 
     except Exception as err:
         sentry_sdk.capture_exception(err)
+        if not yielded:
+            # Re-raise errors from before the yield (e.g. Sauce Labs session not created).
+            # Without this, contextlib raises "RuntimeError: generator didn't yield" and
+            # the real error is lost. canary_verdict.py needs the real error.
+            raise
 
 
 @contextlib.contextmanager
@@ -500,7 +593,10 @@ def _local_browser(request, se):
         yield driver
 
 
-@pytest.fixture(params=CONFIG.browsers, ids=[b.param_display for b in CONFIG.browsers])
+# Canary uses only 1 browser, to need as few Sauce Labs sessions as possible.
+DESKTOP_WEB_BROWSERS = CONFIG.browsers[:1] if os.getenv("IS_CANARY") else CONFIG.browsers
+
+@pytest.fixture(params=DESKTOP_WEB_BROWSERS, ids=[b.param_display for b in DESKTOP_WEB_BROWSERS])
 def desktop_web_driver(request, se_prefix):
     # Store the current browser configuration globally so current_browser can access it
     import builtins
@@ -657,7 +753,14 @@ def ios_sim_driver(request, se_prefix):
     se = f'{se_prefix}-sauce-ios15.5'
     sentry_sdk.set_tag('se', se)
     try:
-        release_version = ReleaseVersion.latest_ios_github_release()
+        # Optional override for testing unreleased builds, e.g. a Sauce App Storage upload:
+        #   IOS_APP_URL=storage:filename=EmpowerPlant_release.zip
+        app = os.getenv('IOS_APP_URL')
+        if app:
+            print(f"Using IOS_APP_URL: {app}")
+        else:
+            release_version = ReleaseVersion.latest_ios_github_release()
+            app = f'https://github.com/sentry-demos/ios/releases/download/{release_version}/EmpowerPlant_release.zip'
 
         options = XCUITestOptions().load_capabilities({
             'appium:deviceName': 'iPhone 13 Simulator',
@@ -670,11 +773,12 @@ def ios_sim_driver(request, se_prefix):
                 'username': SAUCE_USERNAME,
                 'accessKey': SAUCE_ACCESS_KEY
             },
-            'appium:app': f'https://github.com/sentry-demos/ios/releases/download/{release_version}/EmpowerPlant_release.zip',
+            'appium:app': app,
         })
 
         driver = appiumdriver.Remote(SELENIUM_ENDPOINT, options=options)
-        driver.implicitly_wait(20)
+        # A fresh install shows no plants until the slow GET /products returns
+        driver.implicitly_wait(60)
 
         sentry_sdk.set_tag("sauceLabsUrl", f"https://app.saucelabs.com/tests/{driver.session_id}")
 
@@ -688,6 +792,11 @@ def ios_sim_driver(request, se_prefix):
 
     except Exception as err:
         sentry_sdk.capture_exception(err)
+
+
+def ios_tap(driver, accessibility_id, wait=0):
+    driver.find_element(AppiumBy.ACCESSIBILITY_ID, accessibility_id).click()
+    time.sleep(wait)
 
 
 @pytest.fixture
@@ -749,6 +858,6 @@ if CONFIG.mode == 'direct':
         project = CONFIG.dsn.split('/')[-1]
         print()
         print(f'GENERATED errors: https://demo.sentry.io/issues/?query=se%3A{se_base_tag()}%2A+%21project%3Aempower-tda&start={start}&end={end}')
-        print(f'OWN errors:       https://demo.sentry.io/discover/results/?end={end}&field=title&field=se&field=sauceLabsUrl&field=cexp&field=timestamp&project={project}&query=se%3A{se_base_tag()}%2A&queryDataset=error-events&sort=-timestamp&start={start}&yAxis=count%28%29A')
+        print(f'OWN errors:       https://team-se.sentry.io/discover/results/?end={end}&field=title&field=se&field=sauceLabsUrl&field=cexp&field=timestamp&project={project}&query=se%3A{se_base_tag()}%2A&queryDataset=error-events&sort=-timestamp&start={start}&yAxis=count%28%29A')
 
     atexit.register(final_report)

@@ -115,11 +115,17 @@ fi
 if [[ "$env" == "local" && ! -f "$top/local.env" ]]; then
   echo "[INFO] local.env not found, setting up git hooks..."
   "$top/_bin/setup-git-hooks.sh"
-  echo "[INFO] Running post-checkout hook to create local.env from .local.env.base..."
-  "$top/.git/hooks/post-checkout"
+  echo "[INFO] Creating local.env from .local.env.base..."
+  "$top/_bin/merge-local-env"
   echo ""
   echo "Please fill out local.env with your personal DSNs etc and run deploy again."
   exit 0
+fi
+
+# Bring local.env up to date with .local.env.base. Your values are kept.
+# This also works if the git hooks are not installed.
+if [[ "$env" == "local" ]]; then
+  "$top/_bin/merge-local-env" || echo "[WARNING] Could not update local.env from .local.env.base, using it as it is."
 fi
 
 if [ ! -f "$top/$env.env" ]; then

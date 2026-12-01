@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# Converts local.env from the old merge system (git merge-file) to the new one.
+#
+# You do not usually need to run this. _bin/merge-local-env does the same
+# conversion automatically, one time, on the first git pull, git checkout or
+# ./deploy --env=local after you get the new version. Run this script by hand
+# only if that did not happen, for example if git hooks are not installed.
+#
+# It saves a copy of the old files in a temporary directory, rebuilds
+# local.env (your values are kept, conflict markers are removed), removes the
+# files of the old system and installs the current git hooks.
+# It is safe to run more than one time.
+
+REPO_ROOT=$(git rev-parse --show-toplevel) || exit 1
+exec "$REPO_ROOT/_bin/merge-local-env" --recover

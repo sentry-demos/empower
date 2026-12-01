@@ -115,7 +115,6 @@ Sentry.init({
   profileLifecycle: 'trace',
   replaysSessionSampleRate: 1.0,
   debug: true,
-  enableLogs: true,
   beforeSendLog: (log) => {
     const tags = Sentry.getIsolationScope().getScopeData().tags;
     if ('user.email' in tags) {
@@ -129,10 +128,6 @@ Sentry.init({
       (integration) => integration.name !== 'Dedupe'
     ),
     // Add custom integrations with options
-    // Enable span streaming: spans are sent individually as they complete
-    // instead of being batched into a transaction. This also implicitly sets
-    // `traceLifecycle: 'stream'`.
-    Sentry.spanStreamingIntegration(),
     Sentry.feedbackIntegration({
       // Additional SDK configuration goes in here, for example:
       colorScheme: 'system',
@@ -271,6 +266,12 @@ class App extends Component {
       currentScope.setTag('cexp', cexp);
       currentScope.setAttribute('cexp', cexp);
 
+      // The agent chat reads these same values, but needs no branch here: the
+      // monkeypatched fetch below forwards `cexp` as a request header on every
+      // call, the agent's middleware reads it into a contextvar, and the
+      // decision is made server-side. products_extremely_slow makes
+      // search_products add ?fetch_promotions=true, the same parameter the
+      // flag below sends for the products page, so one window slows both.
       if (cexp === 'products_extremely_slow') {
         PRODUCTS_EXTREMELY_SLOW = true;
       } else if (cexp === 'products_be_error') {
