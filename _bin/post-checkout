@@ -1,12 +1,32 @@
 #!/bin/bash
 
-# Git post-checkout hook to merge upstream changes from .local.env.base into local.env
-# This script runs after git checkout, git switch, and git pull --rebase operations
+# Git post-checkout hook. Runs after git checkout, git switch, git pull --rebase
+# and git clone. Rebuilds local.env from .local.env.base and keeps your values.
+# See _bin/merge-local-env.
+#
+# _bin/setup-git-hooks.sh installs a COPY of this file and of merge-local-env
+# in .git/hooks. A symlink to _bin is not used, because after you check out an
+# older branch, _bin contains the older scripts.
 
-set -e
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+HOOKS_DIR=$(cd "$(dirname "$0")" && pwd)
+INSTALLED="$HOOKS_DIR/merge-local-env"
+CURRENT="$REPO_ROOT/_bin/merge-local-env"
 
-# Use the new git-based merge system
-REPO_ROOT=$(git rev-parse --show-toplevel)
-"$REPO_ROOT/_bin/merge-local-env"
+version() {
+    sed -n 's/^MERGE_LOCAL_ENV_VERSION = \([0-9][0-9]*\).*/\1/p' "$1" 2>/dev/null | head -1
+}
+
+# Use the script from this branch only if it is newer than the installed copy.
+current_version=$(version "$CURRENT")
+installed_version=$(version "$INSTALLED")
+if [ -n "$current_version" ] && [ "$current_version" -gt "${installed_version:-0}" ]; then
+    cp "$CURRENT" "$INSTALLED.tmp" && chmod +x "$INSTALLED.tmp" && mv "$INSTALLED.tmp" "$INSTALLED"
+fi
+
+# A problem with local.env must not make the git command fail or wait for input.
+if [ -x "$INSTALLED" ]; then
+    "$INSTALLED" < /dev/null || true
+fi
 
 exit 0
