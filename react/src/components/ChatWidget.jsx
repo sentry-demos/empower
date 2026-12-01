@@ -293,6 +293,9 @@ const ChatWidget = ({ onExitFull }) => {
           // the plant expert's.
           const finished = botMessageId;
           botMessageId = null;
+          if (finished) {
+            Sentry.metrics.count('chat.reply_received', 1);
+          }
           if (finished && data.agent) {
             setMessages((prev) =>
               prev.map((m) =>
