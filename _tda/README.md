@@ -40,6 +40,16 @@ This will take care of everything
 ./deploy _tda --env=production
 ```
 
+What `deploy_project.sh` does on the host (`$TDA_DIR`):
+1. Copies the code to `$TDA_DIR.new` and installs the requirements there. The running TDA is not changed.
+2. Runs the canaries from `$TDA_DIR.new` (`./entrypoint.sh --canary-only`). Each job runs 1 test on 1 Sauce Labs
+   session (see `IS_CANARY` in `jobs/*.sh`). If a canary fails, the deploy stops and the running TDA is not changed.
+   If Sauce Labs has no free sessions, the canaries retry for up to 1 hour and then pass (see `canary_verdict.py`).
+3. `promote.sh` stops the running TDA, moves `$TDA_DIR` to `$TDA_DIR.prev` and `$TDA_DIR.new` to `$TDA_DIR`,
+   and starts it. If the new release does not start, it moves `$TDA_DIR.prev` back and starts it again.
+
+To deploy without canaries, run the `auto-deploy.yml` workflow manually with `project=_tda` and `skip_tda_canary` checked.
+
 # Troubleshooting
 
 ### ssh: Could not resolve hostname empower-tda-and-crons-staging.${GCP_REGION}-a.sales-engineering-sf: nodename nor servname provided, or not known

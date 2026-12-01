@@ -1,5 +1,13 @@
 #!/bin/bash
 
+if [ -n "$IS_CANARY" ]; then
+  # Minimal canary (see canary.sh): check that all tests can be imported, then run 1 test
+  # with 1 browser (conftest.py uses only the first browser when IS_CANARY is set),
+  # so that the canary needs only 1 Sauce Labs session.
+  pytest --collect-only -q desktop_web || exit 1
+  exec pytest --timeout=600 -s --junitxml="$CANARY_JUNITXML" desktop_web/test_homepage.py
+fi
+
 DAY_TRACKING_FILE="/tmp/tda_loop_prev_day"
 
 current_day=$(date +%j)
