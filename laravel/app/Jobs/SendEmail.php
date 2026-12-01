@@ -39,19 +39,23 @@ class SendEmail implements ShouldQueue
     public function handle()
     {
         try {
-            // Simulate random error (20% chance - same as Python randrange(5) == 0)
-            $randomValue = rand(0, 4);
-            if ($randomValue === 0) {
+            // Simulate random error with a 1/13 chance per attempt.
+            // Each failed attempt is retried (up to $tries), and each one sends an event.
+            // Expected events per job: 1/13 + (1/13)^2 + ... = ~0.083.
+            // This is 1/3 of the old rate (1/5 chance per attempt, ~0.25 events per job).
+            // The lower rate simulates a drop in project volume for the Growth Limits demo.
+            if (rand(0, 12) === 0) {
                 throw new Exception("sending email error");
             }
 
-            // Sleep for random amount of time (0-4 seconds)
-            sleep($randomValue);
+            // Sleep for random amount of time (1-4 seconds)
+            $delay = rand(1, 4);
+            sleep($delay);
 
             // Log the email being sent
             Log::info("Sending email to: " . $this->email);
 
-            return $randomValue;
+            return $delay;
         } catch (Exception $e) {
             // If we haven't exceeded max retries, throw the exception to trigger retry
             if ($this->attempts() < $this->tries) {
