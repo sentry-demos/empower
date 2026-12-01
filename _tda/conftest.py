@@ -712,7 +712,9 @@ def android_emu_driver(request, se_prefix):
 @pytest.fixture
 def ios_react_native_sim_driver(request, se_prefix):
 
-    se = f'{se_prefix}-sauce-ios15.5'
+    # Must be >= the minimum iOS version of the latest sentry_react_native release (16.4 as of 26.11.30)
+    ios_version = '16.4'
+    se = f'{se_prefix}-sauce-ios{ios_version}'
     sentry_sdk.set_tag('se', se)
     try:
         release_version = ReleaseVersion.latest_react_native_github_release()
@@ -720,7 +722,7 @@ def ios_react_native_sim_driver(request, se_prefix):
         options = XCUITestOptions().load_capabilities({
             'appium:deviceName': 'iPhone 13 Simulator',
             'platformName': 'iOS',
-            'appium:platformVersion': '15.5',
+            'appium:platformVersion': ios_version,
 
             'sauce:options': {
                 'appiumVersion': '2.0.0',
