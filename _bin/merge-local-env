@@ -31,14 +31,14 @@ How it works:
 - The new local.env has the lines of .local.env.base from the current branch,
   in the same order.
 - For each key, the script uses your line from local.env instead of the base
-  line if you set the value. A value is "set by you" when:
-    * it is not empty ('' and "" count as empty, and so does a comment such
-      as "# ** Fill in **"), and
-    * .local.env.base never had this value for this key, on any branch, at
-      any time in git history.
+  line if you set the value. A value is "set by you" when .local.env.base
+  never had this value for this key, on any branch, at any time in git
+  history. For this check, '', "" and a comment such as "# ** Fill in **"
+  are the same as an empty value.
   Default values (ports, secrets, URLs) that you did not change therefore
   update automatically. Values that you entered (DSNs, ports, project names)
-  stay.
+  stay. An empty value stays too, if the base always had a value for that key
+  (for example, to turn off a ${__GCP_SECRET__} default).
 - Keys that are in local.env but not in .local.env.base on this branch are
   kept at the end of the file if you set them. Thus when you check out an
   older branch, you do not lose the values for apps that exist only on newer
@@ -151,11 +151,24 @@ def git(root, *args):
 
 
 def repo_root():
+    """Return the root of the repository whose local.env to update.
+
+    For <repo>/_bin/merge-local-env, use the repository that contains the
+    script, so that the current directory does not matter (for example,
+    /path/to/empower/deploy run from another git repository). The installed
+    copy in the git hooks directory is not in _bin. Git runs hooks in the root
+    of the working tree, so for it use the current directory.
+    """
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    if os.path.basename(script_dir) == "_bin":
+        out = git(script_dir, "rev-parse", "--show-toplevel")
+        if out and out.strip():
+            return out.strip()
+        return os.path.dirname(script_dir)
     out = git(None, "rev-parse", "--show-toplevel")
     if out and out.strip():
         return out.strip()
-    # Fallback: this script is in <repo>/_bin.
-    return os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    return os.getcwd()
 
 
 def default_values(root, base_lines):
@@ -229,7 +242,7 @@ def rebuild(root, base_lines, target_path):
             continue
         key, value = m.group(1), value_of(m.group(2))
         present.add(key)
-        if not value or value in defaults.get(key, ()):
+        if value in defaults.get(key, ()):
             continue
         user_lines.pop(key, None)  # move to the end to keep the order of the last line
         user_lines[key] = stripped
