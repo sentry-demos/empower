@@ -122,8 +122,10 @@ so hold it to a higher bar (see below).
   (local → the user's own Sentry org; staging → `team-se`). Default to the Flask
   backend unless there's a reason to use another, e.g.
   `./deploy --env=local react flask`.
-- **Use Node 22** (`nvm use 22`). `package.json` engines require `node >=22 <23`;
-  Node 20 fails `npm ci` with `EBADENGINE`.
+- **Use the Node version that the project requires.** Before you run a Node
+  project, read `engines.node` in its `package.json` (and its `.nvmrc`, if there
+  is one), then switch to that version with `nvm use <version>`. A wrong major
+  version makes `npm ci` fail with `EBADENGINE`.
 - `./deploy` needs Google Cloud auth to fetch secrets. **Check auth before you
   run `./deploy`:** `gcloud auth print-access-token >/dev/null 2>&1`. If this
   command fails, the token has expired and the user must sign in again in a
