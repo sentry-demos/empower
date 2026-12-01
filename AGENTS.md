@@ -124,12 +124,20 @@ so hold it to a higher bar (see below).
   `./deploy --env=local react flask`.
 - **Use Node 22** (`nvm use 22`). `package.json` engines require `node >=22 <23`;
   Node 20 fails `npm ci` with `EBADENGINE`.
-- `./deploy` needs Google Cloud auth to fetch secrets. If it stops at
-  `You are not authenticated with Google Cloud` (the account's token has expired),
-  the fix is a browser sign-in — an agent can't complete it headless. Don't
-  overthink it: run `gcloud auth login`, hand the user the auth URL it prints, and
-  let them finish the browser flow. Keep the `gcloud auth login` process running
-  until they're done so its `localhost` callback can complete.
+- `./deploy` needs Google Cloud auth to fetch secrets. **Check auth before you
+  run `./deploy`:** `gcloud auth print-access-token >/dev/null 2>&1`. If this
+  command fails, the token has expired and the user must sign in again in a
+  browser:
+  1. Run `gcloud auth login` as a background task. It opens a browser tab and
+     waits for the sign-in on a `localhost` callback, so do not stop it.
+  2. Tell the user to finish the sign-in in that tab. Also give them the URL that
+     it prints, in case no tab opened.
+  3. When the task exits with code 0, run `./deploy`.
+
+  Do not run `./deploy` first to find out. In an agent shell, stdin is not a
+  terminal. The `Press any key` prompt then gets end-of-file, and `set -e` stops
+  the script with exit code 1 right after it prints
+  `You are not authenticated with Google Cloud`.
 - The React app is ready when the log shows
   `INFO  Accepting connections at http://localhost:3000`. Verifying demo behavior
   requires manual interaction in a browser, so **prompt the user to test once you
