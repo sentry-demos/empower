@@ -1,109 +1,418 @@
-#!/bin/bash
-
-# Git-based merge system for local.env management
-# Simply applies changes from local.env.base to local.env and reports conflicts
-
-set -e
-
-# Get the repository root directory
-REPO_ROOT=$(git rev-parse --show-toplevel)
-BASE_FILE="$REPO_ROOT/.local.env.base"
-TARGET_FILE="$REPO_ROOT/local.env"
-LAST_MERGE_SHA_FILE="$REPO_ROOT/.local.env.last-merge-sha"
-
-# Check if .local.env.base exists
-if [ ! -f "$BASE_FILE" ]; then
-    echo "Warning: .local.env.base not found, skipping merge"
-    exit 0
-fi
-
-# Create local.env from .local.env.base if it doesn't exist
-if [ ! -f "$TARGET_FILE" ]; then
-    echo "$(git rev-parse HEAD)" > "$LAST_MERGE_SHA_FILE"
-    echo "✓ Initialized merge tracking for new local.env"
-    cp "$BASE_FILE" "$TARGET_FILE"
-    echo "✓ Created local.env from .local.env.base"
-    exit 0
-fi
-
-# Initialize last merge SHA if it doesn't exist
-if [ ! -f "$LAST_MERGE_SHA_FILE" ]; then
-    echo "Initializing merge tracking..."
-    oldest_commit=$(git log --reverse --format="%H" -- .local.env.base | head -1)
-    if [ -z "$oldest_commit" ]; then
-        echo "Error: No git history found for .local.env.base"
-        exit 1
+#!/bin/sh
+''':'
+# This file is a shell script and a Python script at the same time. The shell
+# part (up to the line with three quotes) finds Python 3.7 or newer and runs
+# this file with it. For Python, the shell part is only a string.
+#
+# "#!/usr/bin/env python3" is not sufficient. On a Mac, "python3" can be a
+# pyenv shim for a version that is not installed, or /usr/bin/python3 can be
+# the stub that opens an install dialog when the Xcode Command Line Tools are
+# not installed.
+for py in python3 /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 python; do
+    path=$(command -v "$py" 2>/dev/null) || continue
+    if [ "$path" = /usr/bin/python3 ] && [ "$(uname)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
+        continue
     fi
-    echo "$oldest_commit" > "$LAST_MERGE_SHA_FILE"
-    echo "✓ Initialized merge tracking with commit: $oldest_commit"
-fi
-
-# Get the last merge SHA
-last_merge_sha=$(cat "$LAST_MERGE_SHA_FILE")
-current_base_sha=$(git rev-parse HEAD)
-
-# Check if .local.env.base has changed since last merge
-if [ "$current_base_sha" = "$last_merge_sha" ]; then
-    echo "No changes detected in .local.env.base since last merge"
-    exit 0
-fi
-
-echo "Detected changes in .local.env.base, applying merge..."
-
-# Create backup
-cp "$TARGET_FILE" "$TARGET_FILE.backup"
-
-# Get the content from the commits
-git show "$last_merge_sha:.local.env.base" > /tmp/base_last_merged 2>/dev/null || {
-    echo "Error: Could not access .local.env.base at commit $last_merge_sha"
-    exit 1
-}
-git show "$current_base_sha:.local.env.base" > /tmp/base_current 2>/dev/null || {
-    echo "Error: Could not access .local.env.base at commit $current_base_sha"
-    exit 1
-}
-
-# Use git merge-file for intelligent three-way merge
-# This preserves local customizations while applying upstream changes
-if diff -q /tmp/base_last_merged /tmp/base_current > /dev/null 2>&1; then
-    echo "No changes needed - files are identical"
-else
-    echo "Applying changes from .local.env.base..."
-    
-    # git merge-file performs a 3-way merge:
-    # - /tmp/base_last_merged: the common ancestor (old base)
-    # - "$TARGET_FILE": current file (with local changes)
-    # - /tmp/base_current: their changes (new base)
-    if git merge-file -p "$TARGET_FILE" /tmp/base_last_merged /tmp/base_current > /tmp/merged_result 2>/dev/null; then
-        # Merge succeeded without conflicts
-        mv /tmp/merged_result "$TARGET_FILE"
-        echo "✓ Successfully applied changes from .local.env.base"
-        rm -f "$TARGET_FILE.backup"
-    else
-        # Merge had conflicts - check if it's fatal or just markers
-        merge_exit=$?
-        if [ $merge_exit -eq 1 ]; then
-            # Exit code 1 means conflicts were found but file was generated with conflict markers
-            mv /tmp/merged_result "$TARGET_FILE"
-            echo "⚠️  CONFLICT: Merge completed with conflict markers"
-            echo "   Backup saved as: $TARGET_FILE.backup"
-            echo "   Please review and resolve conflicts marked with <<<<<<< ======= >>>>>>>"
-            exit 1
-        else
-            # Exit code > 1 means merge failed completely
-            echo "⚠️  CONFLICT: Merge failed"
-            echo "   Backup saved as: $TARGET_FILE.backup"
-            echo "   Manual intervention required to resolve conflicts"
-            exit 1
-        fi
+    if "$path" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 7) else 1)' </dev/null >/dev/null 2>&1; then
+        exec "$path" "$0" "$@"
     fi
-fi
+done
+echo "⚠️  _bin/merge-local-env: Python 3.7 or newer not found. local.env was not updated."
+echo "   To install it, run: xcode-select --install"
+exit 1
+'''
 
-# Update the last merge SHA
-echo "$current_base_sha" > "$LAST_MERGE_SHA_FILE"
-echo "✓ Updated merge tracking to commit: $current_base_sha"
+"""Rebuild local.env from .local.env.base and keep the values that you set.
 
-# Clean up temp files
-rm -f /tmp/base_last_merged /tmp/base_current /tmp/merged_result
+The post-checkout and post-merge git hooks run this script, and so does
+`./deploy --env=local`. You can also run it by hand at any time.
 
-exit 0
+How it works:
+- The new local.env has the lines of .local.env.base from the current branch,
+  in the same order.
+- For each key, the script uses your line from local.env instead of the base
+  line if you set the value. A value is "set by you" when .local.env.base
+  never had this value for this key, on any branch, at any time in git
+  history. For this check, '', "" and a comment such as "# ** Fill in **"
+  are the same as an empty value.
+  Default values (ports, secrets, URLs) that you did not change therefore
+  update automatically. Values that you entered (DSNs, ports, project names)
+  stay. An empty value stays too, if the base always had a value for that key
+  (for example, to turn off a ${__GCP_SECRET__} default).
+- Keys that are in local.env but not in .local.env.base on this branch are
+  kept at the end of the file if you set them. Thus when you check out an
+  older branch, you do not lose the values for apps that exist only on newer
+  branches.
+- The script does not keep comments on their own lines. It keeps a comment
+  on the same line as a value that you set.
+- There is no merge state and no conflict. If you run the script again, the
+  result is the same.
+
+Conversion from the old merge system (git merge-file):
+  If .local.env.last-merge-sha exists, or local.env has conflict markers, the
+  script converts local.env one time, automatically. It saves a copy of the
+  old files in a temporary directory, rebuilds local.env (conflict marker
+  lines are ignored, your values are kept), and then removes the files of the
+  old system. The git hooks of the old system call _bin/merge-local-env, so
+  the first git pull or git checkout that gets this version runs the
+  conversion. `./deploy --env=local` also runs it.
+
+Git hooks:
+  Each run installs copies (not symlinks) of _bin/post-checkout,
+  _bin/post-merge and this script in the git hooks directory. Copies are
+  necessary because after you check out an older branch, _bin/ contains older
+  scripts. The installed copy of this script is replaced only by a copy with
+  the same or a higher MERGE_LOCAL_ENV_VERSION. When you change this script,
+  increase MERGE_LOCAL_ENV_VERSION.
+
+The script must never stop a git command. The hooks ignore its exit code, it
+does not read input, and a slow git command has a time limit.
+
+Renamed keys are not handled. If you rename a key in .local.env.base, add a
+comment above it that tells other people what to change in their local.env.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+MERGE_LOCAL_ENV_VERSION = 2
+
+KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+CONFLICT_MARKER_RE = re.compile(r"^(<{7}|={7}|>{7}|\|{7})( |$)")
+VERSION_RE = re.compile(rb"^MERGE_LOCAL_ENV_VERSION = ([0-9]+)", re.MULTILINE)
+
+BASE_NAME = ".local.env.base"
+# .local.env.base had the name local.env.base before. Its history also
+# contains default values.
+BASE_HISTORY_PATHS = [".local.env.base", "local.env.base"]
+TARGET_NAME = "local.env"
+
+# Files of the old merge system (git merge-file).
+OLD_SHA_FILE_NAME = ".local.env.last-merge-sha"
+OLD_BACKUP_NAME = "local.env.backup"
+OLD_TMP_FILES = ["/tmp/base_last_merged", "/tmp/base_current", "/tmp/merged_result"]
+
+GIT_TIMEOUT_SECONDS = 30
+
+HEADER = [
+    "# This file is rebuilt from .local.env.base by _bin/merge-local-env.",
+    "# The values that you set are kept. Comments on their own lines are not kept.",
+    "",
+]
+KEPT_HEADER = [
+    "# ---- Keys that are not in .local.env.base on this branch ----",
+    "# They are kept so that you do not have to set them again when you go back",
+    "# to a branch that uses them. You can delete the ones that you do not need.",
+]
+
+
+def value_of(rest):
+    """Return the value of a KEY=... line without the comment and spaces.
+
+    Uses the same rule as ./deploy: a comment starts at " #". A value that
+    starts with "#" is only a comment, for example "FLASK_DSN=# ** Fill in **".
+    """
+    rest = rest.strip()
+    if rest.startswith("#"):
+        return ""
+    value = re.split(r"\s#", rest, maxsplit=1)[0].strip()
+    if value in ("''", '""'):
+        return ""
+    return value
+
+
+def read_lines(path):
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        return f.read().splitlines()
+
+
+def git(root, *args):
+    """Run git and return its output, or None if it fails."""
+    try:
+        result = subprocess.run(
+            ["git"] + list(args),
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            universal_newlines=True,
+            errors="surrogateescape",
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def repo_root():
+    """Return the root of the repository whose local.env to update.
+
+    For <repo>/_bin/merge-local-env, use the repository that contains the
+    script, so that the current directory does not matter (for example,
+    /path/to/empower/deploy run from another git repository). The installed
+    copy in the git hooks directory is not in _bin. Git runs hooks in the root
+    of the working tree, so for it use the current directory.
+    """
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    if os.path.basename(script_dir) == "_bin":
+        out = git(script_dir, "rev-parse", "--show-toplevel")
+        if out and out.strip():
+            return out.strip()
+        return os.path.dirname(script_dir)
+    out = git(None, "rev-parse", "--show-toplevel")
+    if out and out.strip():
+        return out.strip()
+    return os.getcwd()
+
+
+def default_values(root, base_lines):
+    """Return {key: set of values} that .local.env.base had at any time.
+
+    If git fails, only the current values are known. Then more values look
+    like values that you set, so they are kept. That is the safe direction.
+    """
+    defaults = {}
+
+    def add(line):
+        m = KEY_RE.match(line)
+        if m:
+            defaults.setdefault(m.group(1), set()).add(value_of(m.group(2)))
+
+    for line in base_lines:
+        add(line)
+
+    out = git(root, "log", "--all", "-p", "--format=", "--no-color",
+              "--no-ext-diff", "--no-textconv", "--", *BASE_HISTORY_PATHS)
+    for line in (out or "").splitlines():
+        if line[:1] in ("+", "-") and not line.startswith(("+++", "---")):
+            add(line[1:])
+    return defaults
+
+
+def write_atomic(path, data, mode):
+    """Write a file so that it is never half written."""
+    directory = os.path.dirname(path)
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix="." + os.path.basename(path) + ".tmp.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
+def summary(names, limit=12):
+    if len(names) <= limit:
+        return ", ".join(names)
+    return ", ".join(names[:limit]) + ", and {} more".format(len(names) - limit)
+
+
+def rebuild(root, base_lines, target_path):
+    """Rebuild local.env. Return a list of lines to show to the user."""
+    if not os.path.isfile(target_path):
+        text = "\n".join(HEADER + base_lines) + "\n"
+        write_atomic(target_path, text.encode("utf-8", "surrogateescape"), 0o644)
+        return ["✓ Created local.env from .local.env.base. Fill in your DSNs and SENTRY_ORG."]
+
+    old_lines = read_lines(target_path)
+    defaults = default_values(root, base_lines)
+
+    # Find the values that you set. If a key has more than one value that you
+    # set (for example, in the two sides of a conflict), the last one is used.
+    user_lines = {}   # key -> your line (insertion order = order in local.env)
+    user_values = {}  # key -> list of different values that you set
+    present = set()   # all keys in local.env
+    unknown_line_numbers = []
+    for number, line in enumerate(old_lines, start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or CONFLICT_MARKER_RE.match(line):
+            continue
+        m = KEY_RE.match(stripped)
+        if not m:
+            unknown_line_numbers.append(str(number))
+            continue
+        key, value = m.group(1), value_of(m.group(2))
+        present.add(key)
+        if value in defaults.get(key, ()):
+            continue
+        user_lines.pop(key, None)  # move to the end to keep the order of the last line
+        user_lines[key] = stripped
+        seen = user_values.setdefault(key, [])
+        if value not in seen:
+            seen.append(value)
+
+    base_keys = []
+    new_lines = list(HEADER)
+    for line in base_lines:
+        m = KEY_RE.match(line)
+        if m:
+            base_keys.append(m.group(1))
+            if m.group(1) in user_lines:
+                new_lines.append(user_lines[m.group(1)])
+                continue
+        new_lines.append(line)
+
+    kept = [k for k in user_lines if k not in base_keys]
+    if kept:
+        if new_lines and new_lines[-1] != "":
+            new_lines.append("")
+        new_lines.extend(KEPT_HEADER)
+        new_lines.extend(user_lines[k] for k in kept)
+
+    new_text = "\n".join(new_lines) + "\n"
+    if new_text == "\n".join(old_lines) + "\n":
+        return []
+
+    write_atomic(target_path, new_text.encode("utf-8", "surrogateescape"),
+                 os.stat(target_path).st_mode & 0o777)
+
+    messages = ["✓ Updated local.env from .local.env.base. Your values for {} keys are kept.".format(len(user_lines))]
+    added = [k for k in dict.fromkeys(base_keys) if k not in present]
+    if added:
+        messages.append("  New keys: {}".format(summary(added)))
+    if kept:
+        messages.append("  Kept at the end of the file (not in .local.env.base on this branch): {}".format(summary(kept)))
+    ambiguous = [k for k, v in user_values.items() if len(v) > 1]
+    if ambiguous:
+        messages.append("⚠️  These keys had more than one value. The last one is used, check them: {}".format(summary(ambiguous)))
+    if unknown_line_numbers:
+        messages.append("⚠️  Removed lines that are not KEY=VALUE or comments (line numbers in the old file): {}".format(
+            summary(unknown_line_numbers)))
+    return messages
+
+
+def save_copy(root):
+    """Copy local.env and local.env.backup to a new temporary directory."""
+    names = [n for n in (TARGET_NAME, OLD_BACKUP_NAME) if os.path.isfile(os.path.join(root, n))]
+    if not names:
+        return None
+    copy_dir = tempfile.mkdtemp(prefix="local-env-recovery.")
+    for name in names:
+        shutil.copy2(os.path.join(root, name), os.path.join(copy_dir, name))
+    return copy_dir
+
+
+def remove_old_files(root):
+    removed = []
+    for path in [os.path.join(root, OLD_BACKUP_NAME), os.path.join(root, OLD_SHA_FILE_NAME)]:
+        if os.path.lexists(path):
+            os.remove(path)
+            removed.append(os.path.basename(path))
+    for path in OLD_TMP_FILES:
+        try:
+            if os.lstat(path).st_uid == os.getuid():
+                os.remove(path)
+                removed.append(path)
+        except OSError:
+            pass
+    return removed
+
+
+def file_version(content):
+    m = VERSION_RE.search(content)
+    return int(m.group(1)) if m else None
+
+
+def install_hooks(root):
+    """Install copies of the hooks and of this script. Return the names installed."""
+    out = git(root, "rev-parse", "--git-path", "hooks")
+    if not out or not out.strip():
+        return []
+    hooks_dir = os.path.join(root, out.strip())
+    os.makedirs(hooks_dir, exist_ok=True)
+
+    with open(os.path.realpath(__file__), "rb") as f:
+        own_content = f.read()
+
+    sources = []
+    for name in ("post-checkout", "post-merge"):
+        try:
+            with open(os.path.join(root, "_bin", name), "rb") as f:
+                content = f.read()
+        except OSError:
+            continue
+        # A hook from an older branch calls _bin/merge-local-env directly.
+        # Do not install it.
+        if b"MERGE_LOCAL_ENV_VERSION" in content:
+            sources.append((name, content))
+    sources.append(("merge-local-env", own_content))
+
+    installed = []
+    for name, content in sources:
+        target = os.path.join(hooks_dir, name)
+        if os.path.islink(target):
+            pass  # always replace a symlink from the old setup with a copy
+        elif os.path.isfile(target):
+            with open(target, "rb") as f:
+                current = f.read()
+            if current == content:
+                continue
+            if name == "merge-local-env":
+                current_version = file_version(current)
+                if current_version is not None and current_version > MERGE_LOCAL_ENV_VERSION:
+                    continue  # do not replace a newer copy with an older one
+        write_atomic(target, content, 0o755)
+        installed.append(name)
+    return installed
+
+
+def main():
+    force_recover = "--recover" in sys.argv[1:]
+
+    root = repo_root()
+    base_path = os.path.join(root, BASE_NAME)
+    target_path = os.path.join(root, TARGET_NAME)
+
+    messages = []
+    try:
+        installed = install_hooks(root)
+        if installed:
+            messages.append("✓ Installed git hooks: {}".format(", ".join(installed)))
+    except Exception as e:  # the hooks are not necessary to update local.env
+        messages.append("⚠️  Could not install the git hooks: {}".format(e))
+
+    if not os.path.isfile(base_path):
+        messages.append("Warning: {} not found, local.env not changed".format(BASE_NAME))
+        print("\n".join(messages))
+        return 0
+    base_lines = read_lines(base_path)
+
+    old_system = os.path.lexists(os.path.join(root, OLD_SHA_FILE_NAME))
+    if not old_system and os.path.isfile(target_path):
+        old_system = any(CONFLICT_MARKER_RE.match(line) for line in read_lines(target_path))
+
+    if old_system or force_recover:
+        messages.append("Converting local.env from the old merge system (one time only)...")
+        copy_dir = save_copy(root)  # if this fails, nothing was changed
+        if copy_dir:
+            messages.append("  Saved a copy of your old local.env in: {}".format(copy_dir))
+        messages.extend(rebuild(root, base_lines, target_path))
+        removed = remove_old_files(root)
+        if removed:
+            messages.append("✓ Removed files of the old merge system: {}".format(", ".join(removed)))
+        messages.append("✓ Done. Examine local.env. If a value is missing, get it from the copy above.")
+    else:
+        messages.extend(rebuild(root, base_lines, target_path))
+
+    if messages:
+        print("\n".join(messages))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:
+        print("⚠️  _bin/merge-local-env failed: {}: {}".format(type(e).__name__, e))
+        print("   local.env is never half written. Run _bin/merge-local-env again.")
+        print("   If the problem continues, report it.")
+        sys.exit(1)

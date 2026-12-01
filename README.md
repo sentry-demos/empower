@@ -70,6 +70,8 @@ Note: some of these may be out of date
 > `*.env` files now live in repository root, instead of `./env-config`, and are checked-in to source control. (`empower-config` repo is deprecated)
 
 1. When setting up for the first time run `./deploy --env=local react` (or any other project) to create a `local.env`. In this new `local.env` fill in your personal `SENTRY_ORG` and DSNs (also sentry project names if different from standard subdirectory names).
+   - `local.env` is rebuilt from `.local.env.base` after each `git checkout`, `git pull` and `./deploy --env=local`. The values that you set (DSNs, ports, project names, extra keys) are kept, also when you check out an older branch. Default values that you did not change are updated. Comments on their own lines are not kept. See `_bin/merge-local-env`.
+   - A `local.env` from the old merge system (with `.local.env.last-merge-sha`, and maybe with conflict markers `<<<<<<<`) is converted automatically, one time, on the first `git pull`, `git checkout` or `./deploy --env=local` after you get this version. If that does not happen, run `_bin/recover-local-env`.
 2. Confirm [Homebrew](https://brew.sh/) is installed with `brew -v`. If not, install using `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`.
 3. Confirm PostgreSQL is installed with `Postgres -V`. If not, install using `brew install postgresql`.
 4. As the application is compatible with specific versions of `node` and `npm`, install the following to be able to set the specific versions required (below describes how to achieve it using `n` package, but  you can use `nvm`):
