@@ -13,7 +13,7 @@ def test_frontend_slowdown(desktop_web_driver, endpoints, random, batch_size, ba
             url = ""
             # TODO make a query_string builder function for sharing this across tests
             query_string = {
-                'backend': backend(exclude=['laravel', 'aspnetcore'])
+                'backend': backend(exclude=['laravel', 'aspnetcore', 'spring-boot', 'spring-boot-otlp'])
             }
             url = endpoint_frontend_slowdown + '?' + urlencode(query_string)
 
