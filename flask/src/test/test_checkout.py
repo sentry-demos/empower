@@ -18,3 +18,15 @@ def test_checkout_without_inventory_validation_succeeds(client, inventory):
     assert response.status_code == 200
     assert json.loads(response.data) == {"status": "success"}
     assert inventory.decrements == []
+
+
+def test_checkout_with_inventory_validation_succeeds(client, inventory):
+    # Regression: `quantities` was read before it was assigned, so every checkout
+    # with inventory validation raised UnboundLocalError -> HTTP 500.
+    inventory.stock.update({3: 10})
+
+    response = post_checkout(client, make_order({3: 5}))
+
+    assert response.status_code == 200
+    assert json.loads(response.data) == {"status": "success"}
+    assert len(inventory.decrements) == 1
