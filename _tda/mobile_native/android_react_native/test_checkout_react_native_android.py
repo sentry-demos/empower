@@ -1,16 +1,27 @@
 import time
 import sentry_sdk
 from appium.webdriver.common.appiumby import AppiumBy
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+
+ADD_TO_CART_XPATH = '(//android.view.ViewGroup[@content-desc="Add to cart"])[1]'
+
+
+def click_add_to_cart(driver):
+    # Re-locate the button before every click: adding an item re-renders the
+    # React Native view, which invalidates previously found element references.
+    WebDriverWait(driver, 10).until(
+        EC.element_to_be_clickable((AppiumBy.XPATH, ADD_TO_CART_XPATH))
+    ).click()
+
 
 def test_checkout_react_native_android(android_react_native_emu_driver):
 
     try:
         android_react_native_emu_driver.find_element(AppiumBy.XPATH, '//android.view.ViewGroup[@content-desc="Shop Now"]').click()
 
-        add_to_cart_btn = android_react_native_emu_driver.find_element(AppiumBy.XPATH, '(//android.view.ViewGroup[@content-desc="Add to cart"])[1]')
-        add_to_cart_btn.click()
-        add_to_cart_btn.click()
-        add_to_cart_btn.click()
+        for _ in range(3):
+            click_add_to_cart(android_react_native_emu_driver)
 
         # Click cart at bottom
         android_react_native_emu_driver.find_element(AppiumBy.XPATH, '//android.widget.TextView[@resource-id="bottom-tab-cart"]').click()
