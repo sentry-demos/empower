@@ -5,7 +5,10 @@ namespace Tests\Feature;
 use App\Models\Product;
 use App\Models\Review;
 use App\Models\Inventory;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class ProductApiTest extends TestCase
@@ -58,6 +61,56 @@ class ProductApiTest extends TestCase
         ]);
 
         $response->assertStatus(500); // Exception should be thrown
+    }
+
+    public function test_checkout_succeeds_when_cart_has_enough_inventory(): void
+    {
+        $product = Product::factory()->create(['title' => 'Plant Mood']);
+        $this->createCheckoutInventoryTable();
+        DB::table('inventory')->insert([
+            'sku' => 'SKU001',
+            'count' => 10,
+            'productid' => $product->id,
+        ]);
+
+        $response = $this->postJson('/api/checkout', [
+            'cart' => [
+                'items' => [['id' => $product->id, 'title' => 'Plant Mood']],
+                'quantities' => [(string) $product->id => 1],
+            ],
+            'form' => ['email' => 'test@example.com'],
+            'validate_inventory' => 'true',
+        ]);
+
+        $response->assertStatus(200)
+                ->assertJson(['status' => 'success']);
+    }
+
+    public function test_checkout_fails_for_empty_cart(): void
+    {
+        $this->createCheckoutInventoryTable();
+
+        $response = $this->postJson('/api/checkout', [
+            'cart' => ['items' => [], 'quantities' => []],
+            'form' => ['email' => 'test@example.com'],
+            'validate_inventory' => 'true',
+        ]);
+
+        $response->assertStatus(500);
+    }
+
+    /**
+     * The checkout endpoint queries the 'inventory' table of the shared demo
+     * (Postgres) schema, which differs from the 'inventories' migration here.
+     */
+    private function createCheckoutInventoryTable(): void
+    {
+        Schema::create('inventory', function (Blueprint $table) {
+            $table->id();
+            $table->string('sku');
+            $table->integer('count');
+            $table->integer('productid');
+        });
     }
 
     public function test_can_get_inventory_levels(): void
