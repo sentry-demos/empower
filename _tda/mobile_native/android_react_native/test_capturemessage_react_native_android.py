@@ -1,17 +1,17 @@
 import time
 import sentry_sdk
 from appium.webdriver.common.appiumby import AppiumBy
+from conftest import rn_android_open_settings
 
 def test_capturemessage_react_native_android(android_react_native_emu_driver):
 
     try:
         android_react_native_emu_driver.find_element(AppiumBy.XPATH, '//android.view.ViewGroup[@content-desc="Shop Now"]').click()
 
-        # click into list app screen
-        android_react_native_emu_driver.find_element(AppiumBy.XPATH, '//android.widget.TextView[@text=""]').click()
+        # click into settings screen (retries the gear tap if it gets swallowed)
+        btn = rn_android_open_settings(android_react_native_emu_driver, "Capture Message")
 
         # trigger message
-        btn = android_react_native_emu_driver.find_element(AppiumBy.XPATH, '//android.widget.TextView[@text="Capture Message"]')
         btn.click()
         
         time.sleep(2) # sufficient for error + replay to go through > 90% of the time

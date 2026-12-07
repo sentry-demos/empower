@@ -17,7 +17,9 @@ from appium import webdriver as appiumdriver
 from appium.webdriver.common.appiumby import AppiumBy
 from appium.options.android import UiAutomator2Options
 from appium.options.ios import XCUITestOptions
-from selenium.common.exceptions import WebDriverException
+from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.chrome.options import Options as ChromeOptions
 from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from selenium.webdriver.safari.options import Options as SafariOptions
@@ -797,6 +799,43 @@ def ios_sim_driver(request, se_prefix):
 def ios_tap(driver, accessibility_id, wait=0):
     driver.find_element(AppiumBy.ACCESSIBILITY_ID, accessibility_id).click()
     time.sleep(wait)
+
+
+RN_ANDROID_SETTINGS_ICON_XPATH = '//android.widget.TextView[@text=""]'
+
+
+def rn_android_open_settings(driver, target_text, attempts=3, timeout=10, implicit_wait=20):
+    """Tap the gear icon in the React Native Android app and return the button with target_text.
+
+    The gear can be tapped while the product list screen is still transitioning/loading, in
+    which case the tap is swallowed and the settings screen never opens. Wait for the gear to
+    be clickable, then wait for the target button; if it does not appear, tap the gear again.
+    Raises TimeoutException (reported by the calling test) if all attempts fail.
+    """
+    target_xpath = f'//android.widget.TextView[@text="{target_text}"]'
+    # Explicit waits below poll on their own; disable the implicit wait so each poll is fast.
+    driver.implicitly_wait(0)
+    try:
+        for attempt in range(1, attempts + 1):
+            WebDriverWait(driver, timeout).until(
+                EC.element_to_be_clickable((AppiumBy.XPATH, RN_ANDROID_SETTINGS_ICON_XPATH))
+            ).click()
+            try:
+                return WebDriverWait(driver, timeout).until(
+                    EC.element_to_be_clickable((AppiumBy.XPATH, target_xpath))
+                )
+            except TimeoutException:
+                if attempt == attempts:
+                    raise TimeoutException(
+                        f'"{target_text}" not found after tapping settings icon {attempts} times'
+                    )
+                sentry_sdk.add_breadcrumb(
+                    category='tda',
+                    message=f'"{target_text}" not visible after settings tap #{attempt}, retrying',
+                    level='warning',
+                )
+    finally:
+        driver.implicitly_wait(implicit_wait)
 
 
 @pytest.fixture
