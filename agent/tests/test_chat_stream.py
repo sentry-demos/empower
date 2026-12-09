@@ -7,6 +7,15 @@ orchestrator's, crediting the wrong agent. These tests fail at that point
 instead.
 """
 
+import contextlib
+from types import SimpleNamespace
+
+import pytest
+import sentry_sdk
+from agents.stream_events import RunItemStreamEvent
+
+from app.api import chat_stream
+from app.session import ChatSession
 from app.api.chat_stream import (
     AGENTS,
     DEFAULT_AGENT,
@@ -54,3 +63,41 @@ def test_agent_ref_falls_back_rather_than_raising():
     assert agent_ref("plant") == {"id": "plant", "name": AGENTS["plant"]}
     assert agent_ref(None)["id"] == DEFAULT_AGENT
     assert agent_ref("no_such_agent")["id"] == DEFAULT_AGENT
+
+
+@pytest.mark.asyncio
+async def test_turn_reports_tool_calls_metric(monkeypatch):
+    def called(call_id, name):
+        item = SimpleNamespace(raw_item={"call_id": call_id, "name": name})
+        return RunItemStreamEvent(name="tool_called", item=item)
+
+    class FakeResult:
+        async def stream_events(self):
+            yield called("c1", "ask_products_agent")
+            yield called("c2", "ask_checkout_agent")
+
+        def to_input_list(self):
+            return []
+
+    recorded = []
+    monkeypatch.setattr(chat_stream.Runner, "run_streamed", lambda *a, **k: FakeResult())
+    monkeypatch.setattr(
+        chat_stream, "agent_transaction", lambda *a, **k: contextlib.nullcontext()
+    )
+    monkeypatch.setattr(chat_stream, "manager_client", lambda: None)
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: recorded.append((name, value, kw)),
+    )
+
+    frames = [f async for f in chat_stream.stream_turn(ChatSession("t1"), "hi")]
+
+    assert frames[-1].startswith("event: done")
+    assert recorded == [
+        (
+            "agent.turn.tool_calls",
+            2,
+            {"attributes": {"agent": chat_stream.SHOPPING_AGENT_NAME}},
+        )
+    ]
