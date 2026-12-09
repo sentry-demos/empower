@@ -16,7 +16,24 @@ from app.api.chat_stream import (
     TOOL_AGENTS,
     WIDGET_TYPES,
     agent_ref,
+    record_turn_metrics,
 )
+from app.agents.shopping_agent import SHOPPING_AGENT_NAME
+
+
+def test_turn_tool_calls_metric_is_emitted(monkeypatch):
+    import sentry_sdk
+
+    calls = []
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: calls.append((name, value, kw.get("attributes"))),
+    )
+
+    record_turn_metrics(2)
+
+    assert calls == [("agent.turn.tool_calls", 2, {"agent": SHOPPING_AGENT_NAME})]
 
 
 def test_every_announced_tool_names_an_agent():
