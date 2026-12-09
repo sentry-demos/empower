@@ -24,6 +24,7 @@ import json
 import logging
 from typing import Any, AsyncIterator
 
+import sentry_sdk
 from agents import Runner
 from agents.stream_events import RunItemStreamEvent
 
@@ -218,6 +219,13 @@ def _call_id(raw_item: Any) -> str | None:
     return getattr(raw_item, "call_id", None)
 
 
+def record_turn_metrics(tool_calls: int) -> None:
+    """One data point per turn: how many tools the orchestrator called."""
+    sentry_sdk.metrics.distribution(
+        "agent.turn.tool_calls", tool_calls, attributes={"agent": SHOPPING_AGENT_NAME}
+    )
+
+
 async def stream_turn(session: ChatSession, message: str) -> AsyncIterator[str]:
     """Run one conversational turn, yielding SSE frames as it goes."""
     turn_input = session.history + [{"role": "user", "content": message}]
@@ -237,6 +245,9 @@ async def stream_turn(session: ChatSession, message: str) -> AsyncIterator[str]:
     # Who is talking. The SDK announces the starting agent before anything else
     # and again on every handoff, so this is only ever wrong if that stops.
     speaker = DEFAULT_AGENT
+
+    # Tool calls the orchestrator made this turn, for agent.turn.tool_calls.
+    tool_calls = 0
 
     try:
         # The orchestrator's own turn, in its own project. Two reasons it has to
@@ -277,6 +288,7 @@ async def stream_turn(session: ChatSession, message: str) -> AsyncIterator[str]:
                     name = _tool_name(event.item.raw_item)
                     if name is None:
                         continue
+                    tool_calls += 1
                     call_id = _call_id(event.item.raw_item)
                     if call_id:
                         # Recorded before the dedup below: a second call to the same
@@ -337,6 +349,7 @@ async def stream_turn(session: ChatSession, message: str) -> AsyncIterator[str]:
             # input with everything the run generated, which is what the next turn
             # needs to see — minus the superseded tool JSON that remember() drops.
             session.remember(result.to_input_list())
+            record_turn_metrics(tool_calls)
 
             yield sse("pills", {"pills": pills_for(session.last_tool)})
 
