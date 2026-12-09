@@ -1,0 +1,15 @@
+{
+  "kind": "event_alert",
+  "title": "<untitled>",
+  "description": "Issue Stream",
+  "url": "https://sentry.io/organizations/demo/issues/7890042773/events/78aeb83ce8c042a5a0a9f8b568cf4f52/",
+  "issue_id": "7890042773",
+  "project_id": "4512138284367872",
+  "project_slug": "manager-agent",
+  "rule": "Issue Stream",
+  "se": "",
+  "variant": "",
+  "org": "demo",
+  "target": "agent-context",
+  "run_key": "k8c984b5e7b"
+}
