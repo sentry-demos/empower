@@ -7,6 +7,11 @@ orchestrator's, crediting the wrong agent. These tests fail at that point
 instead.
 """
 
+import pytest
+import sentry_sdk
+
+from app.api import chat_stream
+from app.session import ChatSession
 from app.api.chat_stream import (
     AGENTS,
     DEFAULT_AGENT,
@@ -47,6 +52,29 @@ def test_delegation_claims_cover_the_orchestrators_specialists():
         "ask_products_agent": "products_agent",
         "ask_checkout_agent": "checkout_agent",
     }
+
+
+@pytest.mark.asyncio
+async def test_turn_emits_tool_calls_metric(monkeypatch):
+    class FakeRun:
+        async def stream_events(self):
+            return
+            yield
+
+        def to_input_list(self):
+            return []
+
+    calls = []
+    monkeypatch.setattr(chat_stream.Runner, "run_streamed", lambda *a, **k: FakeRun())
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: calls.append((name, value, kw.get("attributes"))),
+    )
+    frames = [f async for f in chat_stream.stream_turn(ChatSession("t1"), "hi")]
+
+    assert frames[-1].startswith("event: done")
+    assert calls == [("agent.turn.tool_calls", 0, {"agent": "manager"})]
 
 
 def test_agent_ref_falls_back_rather_than_raising():

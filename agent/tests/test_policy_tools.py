@@ -85,6 +85,25 @@ async def test_spike_is_one_turn_wide():
     assert len(json.dumps(session.history)) < 2_000
 
 
+@pytest.mark.asyncio
+async def test_policy_documents_metric_is_emitted(monkeypatch):
+    import sentry_sdk
+
+    calls = []
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: calls.append((name, value, kw.get("attributes"))),
+    )
+    payload, _ = await _run_in_tool_span(
+        search_policies, {"query": "return policy"}, ChatSession("m1")
+    )
+
+    assert calls == [
+        ("agent.policy.documents", len(payload["pages"]), {"tool": "search_policies"})
+    ]
+
+
 def test_ordinary_latest_result_is_still_kept():
     products = json.dumps({"products": [{"id": 1, "title": "Plant Mood"}] * 10})
     history = [
