@@ -65,8 +65,8 @@ class Settings(BaseSettings):
     api_reload: bool = Field(alias="API_RELOAD")
 
     # OpenRouter model ids (OpenAI-compatible provider/model slugs)
-    agent_model: str = "openai/gpt-5-mini"
-    light_model: str = "openai/gpt-5-nano"
+    agent_model: str = "openai/gpt-6-luna"
+    light_model: str = "openai/gpt-6-luna"
 
     # Agent Configuration
     agent_name: str = "EmpowerPlantAgent"

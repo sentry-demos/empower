@@ -33,19 +33,18 @@ customer, so you do not need to summarise what you found.
 """
 
 # Same constraint as the other agents: store=true is rejected here. See
-# shopping_agent.py for why reasoning effort is pinned to "minimal".
+# shopping_agent.py for why reasoning effort is pinned to "low".
 #
-# It matters most here: at the default, light_model (gpt-5-nano) spent ~830
-# reasoning tokens on this one-tool decision and measured 8.1s, which is slower
-# than the larger gpt-5-mini at 4.9s. Nano is cheaper per token, not faster. At
-# "minimal" both land near 1.3s, so the model choice below is about cost again.
+# It matters most here: on gpt-5, at the default effort, gpt-5-nano spent ~830
+# reasoning tokens on this one-tool decision and measured 8.1s, which was slower
+# than the larger gpt-5-mini at 4.9s; at "minimal" both landed near 1.3s.
 #
 # tool_choice="required" pairs with tool_use_behavior below. Without it this
 # agent sometimes answered in prose without searching at all, which showed up as
 # "Show me plants under $200" returning no product card in 3.6s.
 _model_settings = ModelSettings(
     store=False,
-    reasoning=Reasoning(effort="minimal"),
+    reasoning=Reasoning(effort="low"),
     tool_choice="required",
 )
 

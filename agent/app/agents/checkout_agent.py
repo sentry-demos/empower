@@ -52,7 +52,7 @@ only cancel an order when asked to cancel it.
 """
 
 # Same constraint as the other agents: store=true is rejected here. See
-# shopping_agent.py for why reasoning effort is pinned to "minimal" — this agent
+# shopping_agent.py for why reasoning effort is pinned to "low" — this agent
 # contributes two of the four LLM calls in a cart or checkout turn, and its
 # tools are pure session mutations with no network call to hide behind.
 #
@@ -60,7 +60,7 @@ only cancel an order when asked to cancel it.
 # a tool, and the run stops after the first one.
 _model_settings = ModelSettings(
     store=False,
-    reasoning=Reasoning(effort="minimal"),
+    reasoning=Reasoning(effort="low"),
     tool_choice="required",
 )
 
