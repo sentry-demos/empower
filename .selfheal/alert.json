@@ -1,0 +1,15 @@
+{
+  "kind": "event_alert",
+  "title": "Chirayu High Agent Token Usage",
+  "description": "Chirayu High Agent Token Usage - Slack + Self Heal",
+  "url": "https://sentry.io/organizations/demo/issues/7900031543/events/1e66c5bb65394cdd9286f14439549eff/",
+  "issue_id": "7900031543",
+  "project_id": "4512138284367872",
+  "project_slug": "manager-agent",
+  "rule": "Chirayu High Agent Token Usage - Slack + Self Heal",
+  "se": "",
+  "variant": "",
+  "org": "demo",
+  "target": "agent-context",
+  "run_key": "k1ca05c63b5"
+}
