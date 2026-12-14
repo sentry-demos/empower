@@ -131,7 +131,8 @@ Set these environment variables:
 - `OPENROUTER_BASE_URL`: OpenRouter's OpenAI-compatible base URL. It defaults
   to `https://openrouter.ai/api/v1`.
 - `agent_model` / `light_model`: OpenRouter model IDs. They default to
-  `openai/gpt-5-mini` and `openai/gpt-5-nano`.
+  `openai/gpt-6-luna` for both. The shopping, products and checkout agents
+  run at `reasoning_effort="low"`.
 - `API_HOST`: API host (default: "0.0.0.0")
 - `PORT`: API port (default: 8000)
 
