@@ -2,7 +2,8 @@
 """Close stale pull requests opened by bot accounts.
 
 Closes open PRs older than a given age (default 1 hour) that were created by the
-specified authors, unless the PR carries an excluded label. Intended to run on a
+specified authors (or that carry one of the specified labels, whoever opened
+them), unless the PR carries an excluded label. Intended to run on a
 schedule to keep automated/bot PRs from piling up.
 """
 import argparse
@@ -96,6 +97,12 @@ def main():
         help="PR author logins to target (default: cursor[bot] sentry)",
     )
     parser.add_argument(
+        "--labels",
+        nargs="+",
+        default=[],
+        help="Also target PRs carrying any of these labels, regardless of author (default: none)",
+    )
+    parser.add_argument(
         "--exclude-label",
         default="example",
         help="PRs carrying this label are never closed (default: example)",
@@ -116,10 +123,12 @@ def main():
 
     min_age = timedelta(minutes=args.min_age_minutes)
     authors = set(args.authors)
+    target_labels = set(args.labels)
 
     print("=== close_bot_prs configuration ===")
     print(f"  repo:          {args.repo}")
     print(f"  authors:       {sorted(authors)}")
+    print(f"  labels:        {sorted(target_labels)}")
     print(f"  exclude-label: {args.exclude_label!r}")
     print(f"  min-age:       {args.min_age_minutes} min")
     print(f"  dry-run:       {args.dry_run}")
@@ -142,9 +151,10 @@ def main():
             f"age={age_min}min labels={sorted(labels)}"
         )
 
-        if author not in authors:
+        matching_labels = labels & target_labels
+        if author not in authors and not matching_labels:
             count_skipped += 1
-            print(f"  -> skip: author {author!r} not in target authors")
+            print(f"  -> skip: author {author!r} not in target authors and no target label")
             continue
 
         if args.exclude_label in labels:
@@ -157,7 +167,8 @@ def main():
             print(f"  -> skip: only {age_min}min old (< {args.min_age_minutes}min)")
             continue
 
-        print(f"  -> close: matches author, no excluded label, {age_min}min old")
+        reason = f"label {sorted(matching_labels)}" if author not in authors else "author"
+        print(f"  -> close: matches {reason}, no excluded label, {age_min}min old")
         close_pull(args.repo, number, args.auth_token, args.dry_run)
         count_closed += 1
 
