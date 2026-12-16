@@ -1,0 +1,15 @@
+{
+  "kind": "event_alert",
+  "title": "William - High Agent Token Usage",
+  "description": "William - High Agent Token Usage - Slack + Self-Healing",
+  "url": "https://sentry.io/organizations/demo/issues/7902011036/events/863fcdcb4e3640049d1ff4d092974d73/",
+  "issue_id": "7902011036",
+  "project_id": "4512138284367872",
+  "project_slug": "manager-agent",
+  "rule": "William - High Agent Token Usage - Slack + Self-Healing",
+  "se": "",
+  "variant": "",
+  "org": "demo",
+  "target": "agent-context",
+  "run_key": "k923b61b713"
+}
