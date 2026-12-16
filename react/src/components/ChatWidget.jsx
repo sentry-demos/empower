@@ -341,6 +341,7 @@ const ChatWidget = ({ onExitFull }) => {
           signal: controller.signal,
           onEvent,
         });
+        Sentry.metrics.count('chat.reply_received', 1);
       } catch (error) {
         if (error.name !== 'AbortError') {
           Sentry.captureException(error);

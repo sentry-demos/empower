@@ -93,3 +93,27 @@ def test_ordinary_latest_result_is_still_kept():
     ]
 
     assert trim_tool_outputs(history)[1]["output"] == products
+
+
+@pytest.mark.asyncio
+async def test_documents_sent_to_the_model_are_recorded(monkeypatch):
+    import sentry_sdk
+
+    recorded = []
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: recorded.append((name, value, kw)),
+    )
+
+    payload, _ = await _run_in_tool_span(
+        search_policies, {"query": "return policy"}, ChatSession("p6")
+    )
+
+    assert recorded == [
+        (
+            "agent.policy.documents",
+            len(payload["pages"]),
+            {"attributes": {"tool": "search_policies"}},
+        )
+    ]

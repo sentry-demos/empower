@@ -54,3 +54,47 @@ def test_agent_ref_falls_back_rather_than_raising():
     assert agent_ref("plant") == {"id": "plant", "name": AGENTS["plant"]}
     assert agent_ref(None)["id"] == DEFAULT_AGENT
     assert agent_ref("no_such_agent")["id"] == DEFAULT_AGENT
+
+
+def test_turn_records_how_many_tools_it_called(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import sentry_sdk
+    from agents.stream_events import RunItemStreamEvent
+
+    from app.api import chat_stream
+    from app.session import ChatSession
+
+    def called(name, call_id):
+        return RunItemStreamEvent(
+            name="tool_called",
+            item=SimpleNamespace(raw_item={"name": name, "call_id": call_id}),
+        )
+
+    class FakeResult:
+        async def stream_events(self):
+            yield called("ask_checkout_agent", "c1")
+            yield called("ask_checkout_agent", "c2")
+
+        def to_input_list(self):
+            return []
+
+    recorded = []
+    monkeypatch.setattr(
+        sentry_sdk.metrics,
+        "distribution",
+        lambda name, value, **kw: recorded.append((name, value, kw)),
+    )
+    monkeypatch.setattr(
+        chat_stream.Runner, "run_streamed", lambda *a, **kw: FakeResult()
+    )
+
+    async def drain():
+        return [f async for f in chat_stream.stream_turn(ChatSession("m1"), "hi")]
+
+    asyncio.run(drain())
+
+    assert recorded == [
+        ("agent.turn.tool_calls", 2, {"attributes": {"agent": "manager"}})
+    ]
