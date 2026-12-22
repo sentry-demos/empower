@@ -24,7 +24,7 @@ TOOL_SPAN_NAME = "execute_tool under test"
 
 
 def _events_client(events: list[Any]) -> sentry_sdk.Client:
-    """A client whose transactions land in `events` instead of being sent."""
+    """A client whose transactions and errors land in `events`, unsent."""
 
     def collect(event: Any, hint: Any) -> None:
         events.append(event)
@@ -34,6 +34,7 @@ def _events_client(events: list[Any]) -> sentry_sdk.Client:
     return sentry_sdk.Client(
         dsn="https://public@example.ingest.sentry.io/1",
         traces_sample_rate=1.0,
+        before_send=collect,
         before_send_transaction=collect,
     )
 
@@ -53,10 +54,30 @@ async def _run_in_tool_span(tool: Any, arguments: dict[str, Any], session: ChatS
             with sentry_sdk.start_span(op=OP.GEN_AI_EXECUTE_TOOL, name=TOOL_SPAN_NAME):
                 result = await tool.on_invoke_tool(context, json.dumps(arguments))
 
-    spans = [span for event in events for span in event["spans"]]
+    spans = [span for event in events for span in event.get("spans", [])]
     tool_spans = [span for span in spans if span["description"] == TOOL_SPAN_NAME]
     assert len(tool_spans) == 1, spans
     return json.loads(result), tool_spans[0]
+
+
+async def _run_and_collect_errors(
+    tool: Any, arguments: dict[str, Any], session: ChatSession
+):
+    """Like _run_in_tool_span, but also return the error events captured."""
+    events: list[Any] = []
+    context = RunContextWrapper(session)
+
+    with sentry_sdk.isolation_scope() as scope:
+        scope.set_client(_events_client(events))
+        with sentry_sdk.start_transaction(op="function", name="agent checkout_agent"):
+            with sentry_sdk.start_span(op=OP.GEN_AI_EXECUTE_TOOL, name=TOOL_SPAN_NAME):
+                result = await tool.on_invoke_tool(context, json.dumps(arguments))
+
+    spans = [span for event in events for span in event.get("spans", [])]
+    tool_spans = [span for span in spans if span["description"] == TOOL_SPAN_NAME]
+    assert len(tool_spans) == 1, spans
+    errors = [event for event in events if event.get("type") != "transaction"]
+    return json.loads(result), tool_spans[0], errors
 
 
 @pytest.mark.asyncio
@@ -132,3 +153,47 @@ def test_begin_turn_forgets_a_previous_turns_failure():
     session.begin_turn()
 
     assert session.take_tool_error() is None
+
+
+@pytest.mark.asyncio
+async def test_failed_checkout_captures_an_issue_on_the_tool_span(monkeypatch):
+    """The issue must link to the purchase execute_tool span, not a child span.
+
+    Sentry links an error to the span whose id is in the event's trace context,
+    so capturing inside the tool body is what puts an issue on the failed tool
+    call in the Agent activity view.
+    """
+
+    async def broken(path, json_body, params=None):
+        return 500, {"error": "inventory unavailable"}
+
+    monkeypatch.setattr(shop_client, "post", broken)
+
+    session = ChatSession("c5")
+    session.add_items([{"id": 3, "title": "Plant Mood", "price": 155}], {3: 1})
+
+    payload, span, errors = await _run_and_collect_errors(purchase, {}, session)
+
+    assert payload["ok"] is False
+    assert len(errors) == 1, errors
+    error = errors[0]
+    assert error["exception"]["values"][-1]["type"] == "CheckoutFailedError"
+    assert "500" in error["exception"]["values"][-1]["value"]
+    assert error["contexts"]["trace"]["span_id"] == span["span_id"]
+    assert error["contexts"]["trace"]["trace_id"] == span["trace_id"]
+
+
+@pytest.mark.asyncio
+async def test_successful_checkout_captures_no_issue(monkeypatch):
+    async def ok(path, json_body, params=None):
+        return 200, {"status": "success"}
+
+    monkeypatch.setattr(shop_client, "post", ok)
+
+    session = ChatSession("c6")
+    session.add_items([{"id": 3, "title": "Plant Mood", "price": 155}], {3: 1})
+
+    payload, _, errors = await _run_and_collect_errors(purchase, {}, session)
+
+    assert payload["ok"] is True
+    assert errors == []

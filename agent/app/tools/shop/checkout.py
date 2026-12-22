@@ -9,6 +9,7 @@ the backend actually said instead of flattening it into a generic error.
 import json
 import logging
 
+import sentry_sdk
 from agents import RunContextWrapper, function_tool
 
 from ...session import DEFAULT_FORM, ChatSession
@@ -16,6 +17,10 @@ from . import client
 
 # Configure logging
 logging.basicConfig(level=logging.DEBUG)
+
+
+class CheckoutFailedError(Exception):
+    """The purchase tool's /checkout call failed."""
 
 
 def _validate_inventory_flag() -> str:
@@ -132,5 +137,16 @@ async def purchase(context: RunContextWrapper[ChatSession]) -> str:
         f"purchase.http_{status}",
         f"Checkout failed (HTTP {status}): {payload['detail']}",
     )
+
+    # Capture the failure as an issue in this agent's project. The execute_tool
+    # span is still the current span here, so the event carries its span id and
+    # Sentry links the issue to the failed tool call in the Agent activity view.
+    # Flask's own 500 is a separate issue, linked to the http.client child span.
+    # The tool still returns JSON rather than raising, so the chat is unchanged.
+    try:
+        raise CheckoutFailedError(f"Checkout failed (HTTP {status})")
+    except CheckoutFailedError as e:
+        sentry_sdk.capture_exception(e)
+
     session.record_widget("purchase", "confirmation", payload)
     return json.dumps(payload)
