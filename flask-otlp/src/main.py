@@ -275,7 +275,24 @@ def checkout():
         sentry_sdk.capture_exception(e)
         logger.error('Error evaluating Statsig flags')
 
-    order = json.loads(request.data)
+    try:
+        order = json.loads(request.data)
+    except ValueError:
+        logger.warning('[/checkout] bad request - body is not valid JSON')
+        return jsonify({"error": "Request body must be valid JSON"}), 400
+
+    if not isinstance(order, dict):
+        missing = ["cart", "form"]
+    else:
+        missing = [key for key in ("cart", "form") if not isinstance(order.get(key), dict)]
+        if not missing and not (isinstance(order["cart"].get("items"), list)
+                                and isinstance(order["cart"].get("quantities"), dict)):
+            missing = ["cart.items", "cart.quantities"]
+    if missing:
+        received = list(order.keys()) if isinstance(order, dict) else type(order).__name__
+        logger.warning('[/checkout] bad request - missing or invalid %s; received %s', missing, received)
+        return jsonify({"error": "Invalid order payload", "missing": missing}), 400
+
     cart = order["cart"]
     form = order["form"]
     validate_inventory = True if "validate_inventory" not in order else order["validate_inventory"] == "true"
