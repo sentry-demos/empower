@@ -711,7 +711,7 @@ def ios_react_native_sim_driver(request, se_prefix):
             'appium:platformVersion': '16.4',
 
             'sauce:options': {
-                'appiumVersion': '2.0.0',
+                'appiumVersion': '2.11.3',
                 'name': request.node.name,
                 'username': SAUCE_USERNAME,
                 'accessKey': SAUCE_ACCESS_KEY
