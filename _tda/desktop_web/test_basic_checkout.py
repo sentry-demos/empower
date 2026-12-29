@@ -3,7 +3,24 @@ import pytest
 import sentry_sdk
 from urllib.parse import urlencode
 from selenium.webdriver.common.by import By
-from selenium.common.exceptions import NoSuchElementException
+from selenium.common.exceptions import NoSuchElementException, TimeoutException
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+
+
+CHECKOUT_RESULT_TIMEOUT = 30
+
+
+def wait_for_checkout_result(driver, timeout=CHECKOUT_RESULT_TIMEOUT):
+    # The checkout form only navigates to /complete or /error once its /checkout request settles.
+    try:
+        WebDriverWait(driver, timeout).until(
+            EC.any_of(EC.url_contains("/complete"), EC.url_contains("/error"))
+        )
+    except TimeoutException:
+        raise TimeoutException(
+            f"Checkout did not reach /complete or /error within {timeout}s; current_url={driver.current_url}"
+        )
 
 
 # Skip before desktop_web_driver so a 0-draw does not open a Sauce session.
@@ -64,6 +81,7 @@ def test_basic_checkout(desktop_web_driver, endpoints, random, sleep_length, cex
                     desktop_web_driver.find_element(By.CSS_SELECTOR, '#email').send_keys("sampleEmail@email.com")
 
                     desktop_web_driver.find_element(By.CSS_SELECTOR, '.complete-checkout-btn').click()
+                    wait_for_checkout_result(desktop_web_driver)
                     time.sleep(sleep_length())
 
             except Exception as err:

@@ -3,7 +3,9 @@ import sentry_sdk
 from urllib.parse import urlencode
 from conftest import CExp, BACKENDS, CONFIG
 from selenium.webdriver.common.by import By
-from selenium.common.exceptions import NoSuchElementException
+from selenium.common.exceptions import NoSuchElementException, TimeoutException
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
 
 # These parameters are picked to create different volume of issues of each type so that the flagship errors
 # show up at the top of the Issues feed without being crowded out by less important (from demo POV) issues.
@@ -12,6 +14,20 @@ PRODUCTS_JOIN_RATIO = 0.5
 CEXP_RATIO = 0.3
 BYPASS_PREFERRED_BACKENDS_RATIO = 0.6 # backends that have a realistic autofixable error
 BYPASS_PREFERRED_BACKENDS = ['flask', 'laravel']
+
+CHECKOUT_RESULT_TIMEOUT = 30
+
+
+def wait_for_checkout_result(driver, timeout=CHECKOUT_RESULT_TIMEOUT):
+    # The checkout form only navigates to /complete or /error once its /checkout request settles.
+    try:
+        WebDriverWait(driver, timeout).until(
+            EC.any_of(EC.url_contains("/complete"), EC.url_contains("/error"))
+        )
+    except TimeoutException:
+        raise TimeoutException(
+            f"Checkout did not reach /complete or /error within {timeout}s; current_url={driver.current_url}"
+        )
 
 def test_cexp_checkout(desktop_web_driver, endpoints, seasonal_batch_size, backend, random, sleep_length, cexp, is_first_run_of_the_day, current_browser):
     is_first_browser = CONFIG.browsers.index(current_browser) == 0
@@ -113,6 +129,7 @@ def test_cexp_checkout(desktop_web_driver, endpoints, seasonal_batch_size, backe
                             time.sleep(10)
 
                         desktop_web_driver.find_element(By.CSS_SELECTOR, '.complete-checkout-btn').click()
+                        wait_for_checkout_result(desktop_web_driver)
                         time.sleep(sleep_length())
 
                         sentry_sdk.metrics.incr(key="test_checkout.iteration.completed", value=1, tags=query_string)
