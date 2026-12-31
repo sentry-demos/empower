@@ -3,7 +3,23 @@ import pytest
 import sentry_sdk
 from urllib.parse import urlencode
 from selenium.webdriver.common.by import By
-from selenium.common.exceptions import NoSuchElementException
+from selenium.common.exceptions import NoSuchElementException, WebDriverException
+
+
+def dismiss_report_dialog(driver):
+    driver.implicitly_wait(0)
+    try:
+        wrappers = driver.find_elements(By.CSS_SELECTOR, '.sentry-error-embed-wrapper')
+        if not wrappers:
+            return
+        try:
+            driver.find_element(By.CSS_SELECTOR, '.sentry-error-embed .close').click()
+        except WebDriverException:
+            driver.execute_script(
+                "document.querySelectorAll('.sentry-error-embed-wrapper').forEach(e => e.remove())"
+            )
+    finally:
+        driver.implicitly_wait(20)
 
 
 # Skip before desktop_web_driver so a 0-draw does not open a Sauce session.
@@ -50,6 +66,7 @@ def test_basic_checkout(desktop_web_driver, endpoints, random, sleep_length, cex
                 time.sleep(2)
 
                 for c in range(checkout_attempts):
+                    dismiss_report_dialog(desktop_web_driver)
                     desktop_web_driver.find_element(By.CSS_SELECTOR, '.show-desktop #top-right-links a[href="/cart"]').click()
 
                     time.sleep(sleep_length())
